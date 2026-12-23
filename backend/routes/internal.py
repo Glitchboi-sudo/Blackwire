@@ -31,17 +31,19 @@ async def receive_request(data: dict = Body(...)):
         return {"status": "no_project"}
     in_scope = match_scope(data["url"], state.scope_rules)
     logger.debug('Internal capture: %s %s (in_scope=%s)', data.get('method'), data.get('url'), in_scope)
-    async with aiosqlite.connect(get_project_db(project)) as db:
+    # Espera larga: con la DB ocupada (import, commit…) la captura no se pierde.
+    async with aiosqlite.connect(get_project_db(project), timeout=30) as db:
         # Hash ÚNICO por captura: prefijo de contenido (método+url+body) + nonce.
         # La columna `requests.hash` es UNIQUE; antes el hash era solo del contenido
         # y descartaba como "duplicate" cualquier request idéntica. El proxy debe
         # guardar TODO lo que pasa, aunque se repita, así que el nonce garantiza
         # unicidad y el prefijo conserva la firma de contenido por si se quiere
-        # agrupar duplicados en el futuro.
+        # agrupar duplicados en el futuro. El nonce es el `capture_id` del addon: un
+        # reintento de la MISMA captura sí choca y no se guarda dos veces.
         content = hashlib.md5(
             f"{data['method']}{data['url']}{data.get('body','')}".encode()
         ).hexdigest()
-        h = f"{content}-{uuid.uuid4().hex[:8]}"
+        h = f"{content}-{data.get('capture_id') or uuid.uuid4().hex}"
         try:
             await db.execute("""INSERT INTO requests (method,url,headers,body,response_status,response_headers,
                 response_body,timestamp,request_type,in_scope,hash) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",

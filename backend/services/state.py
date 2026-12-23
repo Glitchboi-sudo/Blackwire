@@ -80,7 +80,8 @@ def set_current_project(name: Optional[str]):
 
 async def broadcast(data: dict):
     """Envía un mensaje JSON a todas las conexiones WebSocket activas."""
-    for conn in connections:
+    # Copia: una conexión puede cerrarse durante el await y saltarse a otra.
+    for conn in list(connections):
         try:
             await conn.send_json(data)
         except Exception:
