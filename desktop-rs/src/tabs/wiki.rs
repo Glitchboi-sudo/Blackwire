@@ -274,15 +274,36 @@ El mismo ejecutable incluye un servidor MCP por stdio: `blackwire-desktop --mcp`
 
 const HTTPQL_MD: &str = r#"# HTTPQL
 
-HTTPQL es un lenguaje de consulta (inspirado en Caido) para filtrar el historial de tráfico. Escribe la query en el campo *Filtro* de **Proxy → HTTP history** (`Ctrl+L`), o ármala con el botón *Constructor*.
+Escribe en el campo *Filtro* de **Proxy → HTTP history** (`Ctrl+L`). El botón **?** tiene ejemplos listos para usar.
 
-## Sintaxis
+## Buscar texto
+
+Escribe lo que buscas, sin más: `invalid token`, `Authorization: Bearer` o `eyJ[a-z]+`. Se busca en la **URL, los headers y el body**, de la request y de la response, sin distinguir mayúsculas.
+
+- Si es un regex válido se usa como regex, y también se busca literal: `/login?id=7` se encuentra a sí mismo.
+- Entre comillas dobles (`"a.b?"`) es siempre literal.
+- La línea bajo el filtro indica cómo se ha entendido.
+
+## Condiciones rápidas
+
+| Ejemplo | Encuentra |
+|---------|-----------|
+| `status:404`, `status:4xx`, `status:401,403`, `status:400-499` | Por código de respuesta |
+| `method:post` | Por método |
+| `host:api`, `path:/v1/`, `query:id=` | Texto o regex en esa parte de la URL |
+| `ext:js`, `port:8443`, `tls:true` | Extensión, puerto, HTTPS |
+| `size>10k` | Tamaño de la respuesta |
+| `req:token`, `resp:error` | Texto solo en la request o en la response |
+
+Varias condiciones seguidas se combinan con `AND`, y se pueden mezclar con texto: `status:200 password`. Para excluir, `NOT ext:js` o `-ext:js`.
+
+## Sintaxis completa
 
 ```
 campo operador valor
 ```
 
-También se acepta la forma compacta `campo.operador:valor`, por ejemplo `resp.code.gte:400`.
+También se aceptan `campo.operador:valor` (`resp.code.gte:400`) y símbolos (`resp.code >= 400`, `req.path ~ ^/api`).
 
 ## Campos
 

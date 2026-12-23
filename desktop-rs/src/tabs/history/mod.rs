@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use crate::api::{ApiClient, ApiError};
 use crate::bridge::fetch;
 use crate::ctx::{AppCtx, TabAction};
+use crate::httpql::Reading;
 use crate::models::{
     FilterPreset, RequestDetail, RequestSummary, SearchResponse, WsMessage,
 };
@@ -46,6 +47,19 @@ const BUILTIN_PRESETS: &[(&str, &str)] = &[
     ("POST requests", "req.method.eq:\"POST\""),
     ("Successful (2xx)", "resp.code.gte:200 AND resp.code.lt:300"),
     ("Redirects (3xx)", "resp.code.gte:300 AND resp.code.lt:400"),
+];
+
+const FILTER_EXAMPLES: &[(&str, &str)] = &[
+    ("invalid token", "ese texto, en cualquier parte"),
+    ("Authorization: Bearer", "un header, como se ve en pantalla"),
+    ("eyJ[\\w-]+\\.eyJ", "un regex: aquí, tokens JWT"),
+    ("\"/login?id=7\"", "entre comillas: literal, nunca regex"),
+    ("status:4xx", "también 404, 401,403 o 400-499"),
+    ("method:post host:api", "varias condiciones a la vez"),
+    ("status:200 password", "una condición y un texto"),
+    ("path:/api OR ext:json", "una u otra"),
+    ("size>100k NOT ext:js", "respuestas grandes que no sean JS"),
+    ("resp:error", "solo en la respuesta (req: en la petición)"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,6 +224,8 @@ pub struct HistoryTab {
 
     query: String,
     focus_filter: bool,
+    /// Cómo se entendió el filtro.
+    reading: Reading,
     saved_only: bool,
     scope_only: bool,
     page: i64,
@@ -258,6 +274,7 @@ impl HistoryTab {
             layout: Layout::default(),
             query: String::new(),
             focus_filter: false,
+            reading: Reading::Empty,
             saved_only: false,
             scope_only: false,
             page: 1,
@@ -332,6 +349,7 @@ impl HistoryTab {
     }
 
     fn search(&mut self, ctx: &AppCtx) {
+        self.reading = crate::httpql::reading(&self.query);
         let ast = match crate::httpql::parse(&self.query) {
             Ok(ast) => ast,
             // Como el original: con un filtro inválido se conservan las filas.
@@ -545,7 +563,7 @@ impl HistoryTab {
     fn filter_bar(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
         ui.horizontal_wrapped(|ui| {
             ui.label("Filtro:");
-            let hint = "HTTPQL…  resp.code eq 200 AND req.method eq GET";
+            let hint = "Texto o regex…  o status:4xx method:post host:api";
             let width = (ui.available_width() - 520.0).max(220.0);
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
@@ -557,6 +575,7 @@ impl HistoryTab {
                 resp.request_focus();
             }
             if resp.changed() {
+                self.reading = crate::httpql::reading(&self.query);
                 let parsed = crate::httpql::parse(&self.query);
                 self.error = parsed.err().map(|e| format!("HTTPQL: {e}"));
                 self.dirty_at = Some(Instant::now());
@@ -570,6 +589,7 @@ impl HistoryTab {
                 self.query.clear();
                 self.search_from_start(ctx);
             }
+            self.examples_menu(ui, ctx);
             if ui
                 .button("Constructor")
                 .on_hover_text("Constructor visual de filtro HTTPQL")
@@ -600,7 +620,37 @@ impl HistoryTab {
             }
         });
         if let Some(e) = &self.error {
-            ui.colored_label(crate::theme::current().red, e);
+            let hint = "Para buscarlo como texto, escríbelo entre comillas dobles";
+            ui.colored_label(crate::theme::current().red, e).on_hover_text(hint);
+        } else if let Reading::Text { text, regex } = &self.reading {
+            let kind = if *regex { "el regex" } else { "el texto" };
+            let line = format!("Buscando {kind} «{text}» en URL, headers y body");
+            ui.add(egui::Label::new(egui::RichText::new(line).weak()).truncate());
+        }
+    }
+
+    /// Ejemplos del filtro; al pulsar uno, se aplica.
+    fn examples_menu(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
+        let mut apply = None;
+        let menu = ui.menu_button("?", |ui| {
+            ui.set_max_width(520.0);
+            ui.label("Escribe lo que buscas, tal cual o como regex, o usa condiciones:");
+            egui::Grid::new("filter_examples").num_columns(2).show(ui, |ui| {
+                for (query, meaning) in FILTER_EXAMPLES {
+                    let text = egui::RichText::new(*query).monospace();
+                    if ui.button(text).clicked() {
+                        apply = Some((*query).to_string());
+                    }
+                    ui.weak(*meaning);
+                    ui.end_row();
+                }
+            });
+            ui.weak("Campos: method host path query ext port tls status size req resp");
+        });
+        menu.response.on_hover_text("Ejemplos de filtros");
+        if let Some(q) = apply {
+            self.query = q;
+            self.search_from_start(ctx);
         }
     }
 
@@ -1138,5 +1188,12 @@ mod tests {
         tab.request_refresh();
         tab.on_ws(&msg("http"));
         assert!(tab.refresh == Refresh::Forced);
+    }
+
+    #[test]
+    fn every_filter_example_is_valid() {
+        for (query, _) in FILTER_EXAMPLES.iter().chain(BUILTIN_PRESETS) {
+            assert!(crate::httpql::parse(query).unwrap().is_some(), "{query}");
+        }
     }
 }

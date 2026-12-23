@@ -51,8 +51,10 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "search_requests",
-            "Search proxy history with an HTTPQL query (e.g. 'req.method.eq:POST'). \
-             Mirrors the filter bar in the app. An empty or invalid query returns an \
+            "Search proxy history. Plain text or a regex is searched in URL, headers \
+             and body; 'status:4xx method:post host:api' and full HTTPQL \
+             ('req.method.eq:POST') filter by field, combined with AND/OR/NOT. Mirrors \
+             the filter bar in the app. An empty or invalid query returns an \
              error — use list_recent_requests for an unfiltered recent view.",
             schema(
                 json!({"query": {"type": "string"},
