@@ -11,6 +11,9 @@ use crate::ctx::AppCtx;
 use crate::models::{WsConnection, WsFrame};
 use crate::widgets::{Axis, BodyView, Kind, split};
 
+/// Unas cinco líneas; a partir de ahí el mensaje a reenviar se desplaza.
+const RESEND_MAX_HEIGHT: f32 = 80.0;
+
 type Rx<T> = Option<Receiver<Result<T, String>>>;
 
 pub struct WsViewer {
@@ -160,16 +163,24 @@ impl WsViewer {
     }
 
     fn resend_bar(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
-        ui.horizontal(|ui| {
+        ui.horizontal_top(|ui| {
             ui.label("Reenviar:");
             let width = (ui.available_width() * 0.6).max(160.0);
-            let edit = ui.add(
-                egui::TextEdit::multiline(&mut self.message)
-                    .desired_rows(1)
-                    .desired_width(width)
-                    .hint_text("mensaje a enviar a la conexión… (Ctrl+Enter)")
-                    .font(egui::TextStyle::Monospace),
-            );
+            // Un frame puede traer kilobytes: con altura libre taparía la lista.
+            let edit = egui::ScrollArea::vertical()
+                .id_salt("ws_resend")
+                .max_width(width)
+                .max_height(RESEND_MAX_HEIGHT)
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.message)
+                            .desired_rows(1)
+                            .desired_width(width)
+                            .hint_text("mensaje a enviar a la conexión… (Ctrl+Enter)")
+                            .font(egui::TextStyle::Monospace),
+                    )
+                })
+                .inner;
             let send_key = edit.has_focus()
                 && ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter));
             let ready = self.selected.is_some()
@@ -301,6 +312,33 @@ mod tests {
         assert!(v.stale_conns && !v.stale_frames);
         v.on_live_frame("wss://a");
         assert!(v.stale_frames);
+    }
+
+    #[test]
+    fn a_huge_frame_does_not_push_the_lists_off_screen() {
+        let mut v = WsViewer::new();
+        v.message = "{\"clave\":\"valor\"},".repeat(2000);
+        let (cmd, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let ctx = AppCtx {
+            cmd,
+            proxy: None,
+            ws_connected: true,
+            sse_connected: true,
+            current_request: None,
+            current_project: Some("p".into()),
+            refresh_projects: Default::default(),
+            refresh_history: Default::default(),
+            actions: Default::default(),
+        };
+        let egui = egui::Context::default();
+        let mut height = 0.0;
+        for _ in 0..3 {
+            egui.run_ui(egui::RawInput::default(), |ui| {
+                height = ui.scope(|ui| v.resend_bar(ui, &ctx)).response.rect.height();
+            })
+            .drop_without_applying_deltas();
+        }
+        assert!(height <= RESEND_MAX_HEIGHT + 10.0, "altura {height}");
     }
 
     #[test]

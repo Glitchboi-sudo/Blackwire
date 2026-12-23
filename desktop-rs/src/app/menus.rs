@@ -245,23 +245,24 @@ impl BlackwireApp {
     pub(super) fn statusbar(&mut self, ui: &mut egui::Ui) {
         let theme = crate::theme::current();
         let on_off = |on: bool| if on { theme.green } else { theme.red };
+        let mcp = on_off(self.mcp_enabled == Some(true));
+        let proxy = on_off(self.proxy_running());
+        // Si en una fila no cabe todo, el proxy y el MCP pasan a una segunda.
+        let id = egui::Id::new("statusbar_controls_width");
+        let needed = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0);
+        let two_rows = needed > ui.available_width();
+        let right = egui::Layout::right_to_left(egui::Align::Center);
+        let mut used = 0.0;
         ui.horizontal(|ui| {
             // De derecha a izquierda: los controles tienen sitio fijo y el
             // mensaje de estado ocupa (y recorta) lo que sobre.
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (color, live) = if self.ws_connected {
-                    (theme.green, "live: connected")
-                } else {
-                    (theme.orange, "live: reconnecting…")
-                };
-                ui.label(egui::RichText::new(t(live)).small());
-                ui.colored_label(color, "●");
-                ui.separator();
-                self.mcp_controls(ui, on_off(self.mcp_enabled == Some(true)));
-                ui.separator();
-                self.proxy_controls(ui, on_off(self.proxy_running()));
-                ui.separator();
-                self.project_selector(ui);
+            ui.with_layout(right, |ui| {
+                used += group_width(ui, |ui| self.live_label(ui));
+                if !two_rows {
+                    used += group_width(ui, |ui| self.mcp_controls(ui, mcp));
+                    used += group_width(ui, |ui| self.proxy_controls(ui, proxy));
+                }
+                used += group_width(ui, |ui| self.project_selector(ui));
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let text = egui::RichText::new(&self.status).small().weak();
                     ui.add(egui::Label::new(text).truncate())
@@ -269,6 +270,29 @@ impl BlackwireApp {
                 });
             });
         });
+        if two_rows {
+            ui.horizontal(|ui| {
+                ui.with_layout(right, |ui| {
+                    used += group_width(ui, |ui| self.mcp_controls(ui, mcp));
+                    used += group_width(ui, |ui| self.proxy_controls(ui, proxy));
+                });
+            });
+        }
+        if used != needed {
+            ui.data_mut(|d| d.insert_temp(id, used));
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn live_label(&self, ui: &mut egui::Ui) {
+        let theme = crate::theme::current();
+        let (color, live) = if self.ws_connected {
+            (theme.green, "live: connected")
+        } else {
+            (theme.orange, "live: reconnecting…")
+        };
+        ui.label(egui::RichText::new(t(live)).small());
+        ui.colored_label(color, "●");
     }
 
     fn mcp_controls(&mut self, ui: &mut egui::Ui, color: egui::Color32) {
@@ -335,11 +359,19 @@ impl BlackwireApp {
         let current = self.current_project.as_deref().unwrap_or("—");
         let label = tf("project: {name}", &[("name", current)]);
         let mut select = None;
-        egui::ComboBox::from_id_salt("project_selector")
-            .selected_text(label)
-            .width(150.0)
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let text = ui.painter().layout_no_wrap(label.clone(), font, ui.visuals().text_color());
+        let spacing = ui.spacing();
+        let extra = spacing.icon_width
+            + spacing.icon_spacing
+            + 2.0 * spacing.button_padding.x
+            + 4.0;
+        let combo = egui::ComboBox::from_id_salt("project_selector")
+            .selected_text(&label)
+            .width((text.size().x + extra).clamp(150.0, 300.0))
             .truncate()
             .show_ui(ui, |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 for p in &self.projects {
                     let on = self.current_project.as_deref() == Some(&p.name);
                     if ui.selectable_label(on, &p.name).clicked() && !on {
@@ -347,8 +379,17 @@ impl BlackwireApp {
                     }
                 }
             });
+        combo.response.on_hover_text(label);
         if let Some(name) = select {
             self.select_project(name);
         }
     }
+}
+
+/// Dibuja un grupo de la barra con su separador y devuelve lo que ocupa.
+fn group_width(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) -> f32 {
+    let before = ui.cursor().right();
+    add(ui);
+    ui.separator();
+    before - ui.cursor().right()
 }

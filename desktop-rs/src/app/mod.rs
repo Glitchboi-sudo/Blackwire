@@ -892,6 +892,48 @@ mod tests {
         selftest();
     }
 
+    /// Con la ventana al ancho mínimo, la barra de estado no se sale por la
+    /// izquierda y el nombre del proyecto se lee entero.
+    #[test]
+    fn the_statusbar_fits_a_narrow_window() {
+        for width in [900.0, 960.0, 1280.0, 1920.0] {
+            let ctx = egui::Context::default();
+            let mut app = BlackwireApp::build(&ctx, Settings::default());
+            app.state = BackendState::Ready;
+            app.current_project = Some("cliente_portal_web".into());
+            let mut texts = Vec::new();
+            for _ in 0..4 {
+                let size = egui::vec2(width, 700.0);
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| app.frame(ui));
+                texts.clear();
+                for s in std::mem::take(&mut out.shapes) {
+                    if let egui::Shape::Text(t) = s.shape {
+                        let elided = t.galley.elided;
+                        texts.push((t.galley.text().to_string(), t.pos, elided));
+                    }
+                }
+                out.drop_without_applying_deltas();
+            }
+            let find = |needle: &str| {
+                texts.iter().find(|t| t.0.contains(needle)).unwrap_or_else(|| {
+                    panic!("falta {needle} a {width}")
+                })
+            };
+            let project = find("cliente_portal_web");
+            assert!(project.1.x >= 0.0 && !project.2, "a {width}: {project:?}");
+            for label in ["proxy: ", "MCP: ", "live: "] {
+                assert!(find(label).1.x >= 0.0, "{label} a {width}");
+            }
+            // Una fila si cabe; dos si no.
+            let same_row = (project.1.y - find("proxy: ").1.y).abs() < 8.0;
+            assert_eq!(same_row, width >= 1280.0, "filas a {width}");
+        }
+    }
+
     /// Los atajos funcionan aunque un campo de texto tenga el foco, y la tecla
     /// no llega al campo.
     #[test]
