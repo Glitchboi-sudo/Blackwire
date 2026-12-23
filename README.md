@@ -54,6 +54,9 @@ python desktop/run.py
 > `make start`/`make stop`, `make restart`, `make clean`. La app de escritorio también puede
 > correr su smoke test headless: `python desktop/run.py --selftest`.
 
+> **Port a Rust (en curso):** la misma app en un binario nativo sin Python ni Qt vive en
+> [`desktop-rs/`](desktop-rs/STATE.md) (`cd desktop-rs && cargo run --release`).
+
 ### Versión Desktop (Producción)
 
 **Aplicación standalone con aislamiento Docker completo.** El empaquetado vive en

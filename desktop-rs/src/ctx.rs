@@ -1,0 +1,110 @@
+//! Contexto compartido que la app pasa a cada tab en `ui()`, y acciones
+//! entre tabs (menús contextuales "Send to …", navegación, refrescos).
+
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+
+use crate::bridge::UiTx;
+use crate::models::ProxyStatus;
+use crate::tabs::TabId;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProjectCommand {
+    New,
+    ExportJson,
+    ExportBurp,
+    ImportJson,
+    ImportBurp,
+}
+
+/// Acción que una tab encola y la shell despacha a otra tab.
+#[derive(Debug, Clone)]
+pub enum TabAction {
+    /// Mensaje breve para el usuario (toast).
+    Notify(String),
+    /// Copia al portapapeles y avisa.
+    CopyText { text: String, notice: String },
+    /// Pide el request seleccionado en History, sin truncar, para este tab.
+    /// La respuesta llega como la acción `SendTo…`/`AddTo…` correspondiente.
+    UseCurrentRequest(TabId),
+    /// Carga una request en el Repeater (headers como texto raw "k: v").
+    SendToRepeater {
+        method: String,
+        url: String,
+        headers_raw: String,
+        body: String,
+    },
+    SendToIntruder {
+        method: String,
+        url: String,
+        headers_raw: String,
+        body: String,
+    },
+    /// Texto de entrada para el tab Cipher.
+    SendToCipher(String),
+    /// Item para el lado A/B del Compare (request y response raw).
+    SetCompareA { label: String, request: String, response: String },
+    SetCompareB { label: String, request: String, response: String },
+    /// Agrega una request como paso de la macro seleccionada.
+    AddToMacro {
+        method: String,
+        url: String,
+        headers_raw: String,
+        body: String,
+    },
+    /// Guarda la pestaña activa del Repeater (Ctrl+S).
+    SaveRepeater,
+    /// Orden del menú Archivo para la tab Projects.
+    Project(ProjectCommand),
+    /// Deja una request lista para "Añadir request actual" en Collections.
+    AddToCollection {
+        method: String,
+        url: String,
+        headers_raw: String,
+        body: String,
+    },
+}
+
+#[derive(Clone)]
+pub struct AppCtx {
+    pub cmd: UiTx,
+    pub proxy: Option<ProxyStatus>,
+    pub ws_connected: bool,
+    /// Stream de logs (Console) conectado.
+    pub sse_connected: bool,
+    /// "GET https://…" del request seleccionado en History, si hay alguno.
+    pub current_request: Option<String>,
+    pub current_project: Option<String>,
+    /// Las tabs lo setean cuando cambian proyectos (create/select/delete);
+    /// la shell lo drena y refresca su lista.
+    pub refresh_projects: Arc<AtomicBool>,
+    /// Lo setean las tabs cuando cambian datos que otras muestran (scope,
+    /// imports): la shell recarga el historial.
+    pub refresh_history: Arc<AtomicBool>,
+    /// Cola de acciones entre tabs; la shell la drena cada frame.
+    pub actions: Arc<Mutex<Vec<TabAction>>>,
+}
+
+impl AppCtx {
+    pub fn intercept_enabled(&self) -> bool {
+        self.proxy.as_ref().is_some_and(|p| p.intercept_enabled)
+    }
+
+    pub fn request_projects_refresh(&self) {
+        self.refresh_projects.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn request_history_refresh(&self) {
+        self.refresh_history.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn notify(&self, message: impl Into<String>) {
+        self.send_action(TabAction::Notify(message.into()));
+    }
+
+    pub fn send_action(&self, action: TabAction) {
+        if let Ok(mut queue) = self.actions.lock() {
+            queue.push(action);
+        }
+    }
+}
