@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Construye instaladores Linux desde la salida onedir de PyInstaller:
+# Construye instaladores Linux desde la carpeta que prepara stage-rust.sh:
 #   .deb  y  .rpm  (via fpm),  .tar.gz  (tar),  .AppImage  (appimagetool).
 # Uso: packaging/build-linux.sh <version> <dist_dir>
 #   <dist_dir> ya debe contener docker-compose.yml + blackwire-image.tar.gz.
@@ -7,7 +7,7 @@
 # que el release reciba al menos los que sí compilaron.
 set -uo pipefail
 
-VERSION="${1:-2.1.0}"
+VERSION="${1:-2.5.0}"
 DIST="${2:-dist/blackwire-desktop}"
 ARCH_DEB="amd64"
 ARCH_RPM="x86_64"

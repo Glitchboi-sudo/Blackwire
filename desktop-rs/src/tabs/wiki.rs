@@ -1,0 +1,1020 @@
+//! Tab Wiki: documentación in-app estática (Ayuda → Guía integrada).
+
+use crate::ctx::AppCtx;
+
+use super::Tab;
+
+struct WikiPage {
+    id: &'static str,
+    title: &'static str,
+    md: &'static str,
+}
+
+static WIKI_PAGES: &[WikiPage] = &[
+    WikiPage {
+        id: "intro",
+        title: "Introducción",
+        md: INTRO_MD,
+    },
+    WikiPage {
+        id: "quickstart",
+        title: "Primeros pasos",
+        md: QUICKSTART_MD,
+    },
+    WikiPage {
+        id: "features",
+        title: "Funcionalidades",
+        md: FEATURES_MD,
+    },
+    WikiPage {
+        id: "httpql",
+        title: "HTTPQL",
+        md: HTTPQL_MD,
+    },
+    WikiPage {
+        id: "extensions",
+        title: "Extensiones",
+        md: EXTENSIONS_MD,
+    },
+    WikiPage {
+        id: "troubleshooting",
+        title: "Solución de problemas",
+        md: TROUBLESHOOTING_MD,
+    },
+];
+
+const INTRO_MD: &str = r#"# Introducción
+
+**BlackWire** es un proxy interceptor HTTP/HTTPS de código abierto para pruebas de seguridad, análisis de tráfico web y debugging de aplicaciones. Es una alternativa ligera, portable y extensible a Burp Suite u OWASP ZAP.
+
+## Concepto central
+
+BlackWire se sitúa **entre tu navegador (o dispositivo) y el servidor**, actuando como intermediario. Todo el tráfico HTTP/HTTPS pasa a través de él, lo que te permite:
+
+- **Capturar** cada request y response en tiempo real.
+- **Inspeccionar** headers, bodies, cookies, tokens y status codes.
+- **Modificar** el tráfico al vuelo (interceptación) o reenviarlo modificado (Repeater).
+- **Analizar** patrones de datos sensibles, tokens JWT y diferencias entre respuestas.
+
+El motor de interceptación es **mitmproxy**. Para ver tráfico HTTPS descifrado necesitas confiar en el certificado CA de mitmproxy (ver *Primeros pasos*).
+
+## Qué ofrece
+
+- **Interceptor** con control total sobre requests/responses y varios modos de proxy.
+- **HTTPQL**, lenguaje de consulta para filtrar el historial de tráfico.
+- **Repeater**, **Intruder**, **Collections** y **Session Rules** para testing iterativo y automatizado.
+- **Sensitive Discovery** (50+ patrones de secrets + entropía de Shannon).
+- **Decoder** (recetas Cipher encadenables y JWT) y visor de **WebSocket**.
+- **Macros** de sesión, **Match & Replace**, **Asset Profile** y **Webhook.site**.
+- **Comparer** con diff visual, **Site Map** jerárquico e **import/export** compatible con Burp Suite.
+- Sistema de **extensiones en Python** con UI auto-generada.
+- Servidor **MCP** para usar Blackwire desde agentes de IA (`--mcp`).
+
+## Organización del trabajo
+
+Cada **proyecto** es un workspace aislado con su propia base de datos SQLite (`projects/{nombre}/blackwire.db`). Contiene su historial HTTP, requests de Repeater, collections, session rules, filter presets, configuración de scope y commits de Git.
+
+Crea, cambia o elimina proyectos desde la página **Projects** (eliminar borra todos sus datos de forma permanente). También puedes crearlos y cambiar de uno a otro desde el menú **Archivo** o con el selector de la barra de estado.
+
+## La ventana
+
+Esta guía nombra los menús y botones en español; el idioma se elige en *View → Language* (Ver → Idioma).
+
+- **Menú Archivo**: refrescar el historial, proyectos, exportar/importar, apagar el backend y salir.
+- **Menú Herramientas**: proxy, Intercept, MCP, enviar el request actual a otra herramienta y *Navegar a*.
+- **Menú Ver**: paleta de comandos, tema, densidad, idioma (inglés, español o portugués) y layouts de la página Proxy.
+- **Menú Ayuda**: documentación, esta guía y los atajos de teclado.
+- **Barra lateral**: las páginas, agrupadas en Configuración, Tráfico y Herramientas.
+- **Barra de estado** (abajo): proyecto, proxy, Intercept, navegador, MCP y conexión en vivo.
+
+## Atajos
+
+| Atajo | Acción |
+|-------|--------|
+| `Ctrl+K` | Paleta de comandos |
+| `F5` | Refrescar el historial |
+| `Ctrl+L` | Ir al filtro HTTPQL |
+| `Ctrl+I` | Activar o desactivar Intercept |
+| `Ctrl+R` | Enviar el request actual al Repeater |
+| `Ctrl+Shift+J` | Enviar el request actual al Intruder |
+| `Ctrl+S` | Guardar la pestaña del Repeater |
+| `Ctrl+Enter` | Enviar (en el Repeater) |
+| `Ctrl+Shift+P` | Ir al historial HTTP |
+
+Son los valores de fábrica: todos menos `Ctrl+Enter` se cambian en **Ayuda → Atajos de teclado…**.
+"#;
+
+const QUICKSTART_MD: &str = r#"# Primeros pasos
+
+Captura tu primera petición en pocos minutos. BlackWire ya está corriendo; solo hay que arrancar el proxy y apuntar tu navegador hacia él.
+
+## 1. Crear un proyecto
+
+En la pestaña **Projects** crea un proyecto nuevo, ingresa un nombre y confírmalo.
+
+## 2. Iniciar el proxy
+
+1. En la barra de estado (abajo), pulsa **▶ Start**.
+2. El proxy queda escuchando en el puerto configurado (por defecto **8080**).
+
+El botón **⚙** cambia el puerto, el modo y la dirección de escucha.
+
+## 3. Configurar el navegador
+
+Lo más rápido es el botón **Navegador** de la barra de estado (`Ctrl+Shift+B`): abre Chromium ya apuntando al proxy y confiando en el CA, sin tocar tu perfil habitual. Con él puedes saltarte el paso 4.
+
+Para usar otro navegador, apunta la configuración de proxy de tu navegador (o del sistema) hacia BlackWire:
+
+| Campo | Valor |
+|-------|-------|
+| HTTP Proxy | `localhost` |
+| Puerto | `8080` |
+| HTTPS | Marca "usar también para HTTPS" |
+
+- **Firefox**: Preferences → Network Settings → *Manual Proxy Configuration*.
+- **FoxyProxy**: crea un proxy `localhost:8080`, tipo HTTP, y actívalo.
+- **Proxy del sistema (GNOME)**: `gsettings set org.gnome.system.proxy mode 'manual'` (host `localhost`, puerto `8080`).
+
+> Consejo: usa un navegador o perfil dedicado para las pruebas, así no enrutas tu navegación habitual por el proxy.
+
+## 4. Instalar el certificado CA (para HTTPS)
+
+Para ver tráfico HTTPS descifrado, tu navegador o sistema debe confiar en el certificado CA de mitmproxy, ubicado en:
+
+```
+~/.mitmproxy/mitmproxy-ca-cert.pem
+```
+
+**Firefox**: Preferences → Privacy & Security → Certificates → View Certificates → *Authorities* → *Import* → selecciona el `.pem` → marca "Trust this CA to identify websites".
+
+**Chrome/Chromium**: Settings → Privacy and Security → Security → Manage Certificates → *Authorities* → *Import* → selecciona el `.pem` → marca "Trust this certificate for identifying websites".
+
+**A nivel de sistema (Linux):**
+
+```bash
+# Ubuntu/Debian
+sudo cp ~/.mitmproxy/mitmproxy-ca-cert.pem /usr/local/share/ca-certificates/mitmproxy.crt
+sudo update-ca-certificates
+
+# Fedora/RHEL
+sudo cp ~/.mitmproxy/mitmproxy-ca-cert.pem /etc/pki/ca-trust/source/anchors/
+sudo update-ca-trust
+
+# Arch Linux
+sudo trust anchor ~/.mitmproxy/mitmproxy-ca-cert.pem
+```
+
+> Si la interceptación HTTPS deja de funcionar (certificado corrupto o caducado), regenera el CA borrando `~/.mitmproxy` y volviéndolo a generar.
+
+## 5. Capturar e inspeccionar
+
+1. Navega en tu navegador configurado (ej. `http://example.com`).
+2. Abre **Proxy → HTTP history**: verás cada request en tiempo real (id, método, status, URL y hora).
+3. Haz clic en una request: debajo se muestran **Request** y **Response** lado a lado, con las vistas *Pretty*, *Raw*, *Hex* y *Render*, y búsqueda con `Ctrl+F`.
+
+## 6. Reenviar al Repeater
+
+Clic derecho en una request → *Enviar al Repeater* (o `Ctrl+R`). Se abre en una pestaña nueva del **Repeater**: modifícala y pulsa **Enviar** (`Ctrl+Enter`).
+
+## 7. Interceptar en vivo (opcional)
+
+Ve a **Proxy → Intercept** y activa *Intercept* (`Ctrl+I`). Cada request en scope se pausa: edítala y pulsa **Reenviar modificado**, déjala pasar con **Reenviar** o descártala con **Descartar**.
+"#;
+
+const FEATURES_MD: &str = r#"# Funcionalidades
+
+## Proxy Interceptor
+
+Captura, inspecciona y modifica tráfico HTTP/HTTPS en tiempo real. Modos: **regular** (estándar), **upstream** (cadena de proxies), **socks5** y **transparent**.
+
+La página **Proxy** reúne *HTTP history*, *Intercept*, *WebSocket* y *Console* (los logs del proxy).
+
+Con **Intercept** activo, cada request en scope se pausa y se edita como texto: método y URL, headers, línea en blanco y body.
+
+- **Reenviar** la deja pasar sin cambios; **Reenviar modificado** aplica solo lo que editaste; **Descartar** la corta.
+- *Interceptar su respuesta* pausa también la respuesta de ese request. *Resp intercept* pausa todas las respuestas en scope (requiere Intercept activo).
+- *Acciones en lote* reenvía o descarta toda la cola.
+
+**Scope Rules** definen qué tráfico interceptar mediante reglas **Include** (solo URLs que coincidan) y **Exclude** (ignorar coincidencias), con patrones tipo `*.example.com/*` o regex. Los cambios de scope se aplican también al historial ya capturado.
+
+## Repeater
+
+Reenvía requests a mano, en pestañas independientes. Las pestañas se arrastran para ordenarlas, se renombran con doble clic y se añaden con **+**.
+
+- El request se edita completo, como texto: `MÉTODO URL`, headers, línea en blanco y body. También puedes pegar uno copiado de otra herramienta (`GET /ruta HTTP/1.1` con su `Host`).
+- *Actualizar Content-Length* ajusta el header al enviar; desmárcalo para mandarlo como está escrito.
+- *Seguir redirects* los sigue automáticamente y muestra la cadena. Sin marcar, **Follow →** sigue el redirect recibido, sin llevar cookies ni credenciales a otro origen.
+- **◀ ▶** recorren los envíos de la pestaña. *Pretty* y *Minify* reformatean el body JSON.
+- `Ctrl+Enter` envía. `Ctrl+S` guarda la pestaña en el proyecto, con su historial; *Autoguardar* lo hace después de cada envío.
+- Al cerrar una pestaña guardada eliges si borrarla también del proyecto. Las que solo cierres se reabren desde *Guardadas*.
+
+## Intruder
+
+Fuzzing automatizado: define posiciones de payload dentro de un request base y ejecuta un conjunto de valores para probar múltiples variantes. Envía un request desde el historial con clic derecho → *Enviar al Intruder* (`Ctrl+Shift+J`) y revisa los resultados por status y tamaño de respuesta.
+
+## HTTP history y Site Map
+
+- **HTTP history**: tabla cronológica de todas las requests, filtrable con HTTPQL. El menú contextual (clic derecho) permite enviarla al Repeater, Intruder, Collections, Decoder o Comparer, copiar la URL o el comando cURL, descargarla para SQLMap, abrirla en el navegador, guardarla y eliminarla.
+- **Site Map**: está dentro de *HTTP history*, junto a *Requests*. Muestra en árbol los endpoints de las requests listadas, así que respeta el filtro activo.
+
+## Collections
+
+Agrupa requests en secuencias ejecutables con extracción y sustitución de variables.
+
+- Añade requests desde el historial (*Añadir a Collection*).
+- **Extracción de variables**: source `body` o `header`, y `Path` con sintaxis **JSONPath** (ej. `$.data.token`).
+- **Uso**: referencia variables en requests posteriores con `{{nombre}}`.
+- Ejecuta paso a paso con **Send Next**; el panel *Variables* muestra los valores en tiempo real.
+
+Ejemplo: Login extrae `$.token` → `{{auth_token}}`, y el siguiente request lo usa en `Authorization: Bearer {{auth_token}}`.
+
+## Session Rules
+
+En la página **Session**. Automatiza la extracción de valores desde responses (o requests) mediante regex. Configura *When* (`response`/`request`), *Target* (`body`/`headers`), el patrón regex con grupo de captura y el nombre de variable. Las variables quedan disponibles en Collections vía `{{var}}`.
+
+## Sensitive Discovery
+
+Escanea el historial en busca de secrets y datos sensibles (el análisis se hace en la propia app; nada sale de tu equipo).
+
+- **Detecta**: AWS keys, private keys (RSA/SSH/PGP), API tokens (GitHub, Stripe, Slack, etc.), database URLs, JWT/OAuth/Bearer tokens, credenciales cloud y PII (emails, tarjetas con validación Luhn, teléfonos).
+- **Shannon Entropy Filter**: reduce falsos positivos midiendo la aleatoriedad de los strings. `2.5–3.0` = más resultados; `3.5` (default) = balance; `4.0–4.5` = alta precisión.
+- **Uso**: página **Sensitive** → *Escanear* → sube el umbral de entropía si hay demasiados falsos positivos.
+
+## JWT
+
+Página **Decoder** → **JWT**. Decodifica header, payload y signature, y vuelve a componer el token con los cambios (sin firmarlo de nuevo).
+
+## Cipher
+
+Página **Decoder** → **Cipher**. Encoder/decoder visual con recetas encadenables. Pega datos, añade operaciones y el output se actualiza automáticamente. Categorías: **Encoding** (Base64, URL, Hex), **Hashing** (MD5, SHA, HMAC), **Compression** (Gzip, Zlib), **Encryption** (AES, DES/3DES, RC4, ChaCha20, XOR), y **String Operations**.
+
+## WebSocket Viewer
+
+Página **Proxy** → **WebSocket**. Lista conexiones WebSocket, muestra frames en ambas direcciones (↑ enviado, ↓ recibido) con tipo/timestamp/longitud/contenido, y permite reenviar frames editados.
+
+## Comparer
+
+Diff lado a lado. En el historial, marca dos requests con *Comparar: fijar A* y *Comparar: fijar B* y ve a la página **Comparer**. Verde = añadido, rojo = eliminado.
+
+## Import / Export
+
+Desde el menú **Archivo** o la página **Projects**: exporta el proyecto en **JSON** (completo) o **Burp XML**; importa **JSON** (combinar con el proyecto o reemplazar su contenido) o **Burp XML**.
+
+## MCP (agentes de IA)
+
+El mismo ejecutable incluye un servidor MCP por stdio: `blackwire-desktop --mcp`. Permite a un cliente de IA listar, buscar y reenviar requests.
+
+1. **Herramientas → MCP → Copiar config** (también en la barra de estado) y pégala en la configuración de tu cliente.
+2. Activa la puerta con **Activar** en la barra de estado (`Ctrl+Shift+M`). Con la puerta cerrada, las herramientas se rechazan.
+
+> El tráfico interceptado puede contener credenciales vivas: activa la puerta solo mientras la necesites.
+"#;
+
+const HTTPQL_MD: &str = r#"# HTTPQL
+
+HTTPQL es un lenguaje de consulta (inspirado en Caido) para filtrar el historial de tráfico. Escribe la query en el campo *Filtro* de **Proxy → HTTP history** (`Ctrl+L`), o ármala con el botón *Constructor*.
+
+## Sintaxis
+
+```
+campo operador valor
+```
+
+También se acepta la forma compacta `campo.operador:valor`, por ejemplo `resp.code.gte:400`.
+
+## Campos
+
+**Request:**
+
+| Campo | Descripción |
+|-------|-------------|
+| `req.method` | Método HTTP (GET, POST…) |
+| `req.host` | Hostname |
+| `req.path` | Path + query string |
+| `req.port` | Puerto |
+| `req.ext` | Extensión de archivo (`js`, `css`) |
+| `req.query` | Query string completo |
+| `req.raw` | Request completo (headers + body) |
+| `req.len` | Tamaño del request |
+| `req.tls` | Boolean: si usa HTTPS |
+
+**Response:** `resp.code` (status), `resp.raw` (response completo), `resp.len` (tamaño).
+
+## Operadores
+
+**String**: `eq` (igual), `ne` (distinto), `cont` (contiene), `ncont` (no contiene), `like`/`nlike` (case-insensitive), `regex`/`nregex`.
+
+**Numéricos**: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`.
+
+**Lógicos**: `AND`, `OR`, `NOT`, y paréntesis para agrupar.
+
+## Ejemplos
+
+```httpql
+req.method eq GET
+req.host cont example.com
+resp.code gte 400
+req.method eq POST AND resp.code eq 200
+req.path regex /api/v[0-9]+/users
+NOT req.host cont google.com
+(req.method eq POST OR req.method eq PUT) AND resp.code lt 300
+req.ext eq js
+resp.len gt 10000
+req.tls eq true
+```
+
+## Filter Presets
+
+El menú **Presets**, junto al filtro, ofrece presets predefinidos (errores, solo GET/POST, 2xx/3xx). *Guardar filtro actual…* añade los tuyos al proyecto.
+"#;
+
+const EXTENSIONS_MD: &str = r#"# Extensiones
+
+Las extensiones son plugins en Python que manipulan el tráfico HTTP, y se configuran con formularios. Cada extensión tiene **acceso completo a `mitmproxy.http.HTTPFlow`**: puede leer y reescribir cualquier parte de una request o response.
+
+Las extensiones viven en `backend/extensions/`. Habilítalas y configúralas desde la página **Extensions**.
+
+> **Tras crear o modificar una extensión hay que reiniciar el backend** (`make restart`). El descubrimiento ocurre al arrancar; no hay hot-reload.
+
+## Interfaz
+
+La app genera el formulario de cada extensión a partir de `ui_schema` (tipo **schema-driven**). Los tipos antiguos *Dynamic JSX* y *Custom React* se retiraron junto con la UI web.
+
+## Ciclo de vida
+
+Cada flujo pasa por hooks opcionales (implementa solo los que necesites):
+
+```
+on_load()  ->  on_request()  ->  [proxy reenvía]  ->  on_response()
+```
+
+También existe `on_websocket_message`. Todos reciben `cfg` (config de esta extensión) y `full_config` (config del proyecto).
+
+## Esqueleto mínimo (Schema-Driven)
+
+La UI se genera sola a partir de `ui_schema`:
+
+```python
+# Custom Header Injector - inyecta un header en cada request
+
+EXTENSION_META = {
+    "name": "custom_header",
+    "title": "Custom Header",
+    "description": "Inyecta un header personalizado",
+    "ui_schema": {
+        "type": "schema-driven",
+        "fields": [
+            {"name": "header_name", "label": "Header Name",
+             "type": "text", "default": "X-Custom-Header"},
+            {"name": "header_value", "label": "Header Value",
+             "type": "text", "default": ""},
+        ],
+    },
+    "default_config": {
+        "enabled": False,
+        "header_name": "X-Custom-Header",
+        "header_value": "",
+    },
+}
+
+from mitmproxy import http
+
+
+class CustomHeaderExtension:
+    name = "custom_header"
+
+    def on_request(self, flow: http.HTTPFlow, cfg: dict, full_config: dict):
+        if not cfg.get("enabled"):
+            return
+        value = cfg.get("header_value")
+        if value:
+            flow.request.headers[cfg["header_name"]] = value
+
+
+def register():
+    return CustomHeaderExtension()
+```
+
+Después: `make restart` → página **Extensions** → actívala → configura los campos.
+
+## Objeto Flow (referencia rápida)
+
+```python
+flow.request.method / url / pretty_host / port / path
+flow.request.headers        # dict-like
+flow.request.content        # bytes;  flow.request.text -> str
+flow.response.status_code / headers / content / text
+
+# Modificar
+flow.request.url = "https://newdomain.com/path"
+flow.request.headers["X-Custom"] = "value"
+flow.request.content = b'{"modified": true}'
+```
+
+## Reglas importantes
+
+- El nombre debe coincidir en `EXTENSION_META["name"]` y en el atributo `name` de la clase.
+- Si tu extensión importa una librería de terceros, **añádela a `requirements.txt`** o fallará silenciosamente en otros entornos.
+"#;
+
+const TROUBLESHOOTING_MD: &str = r#"# Solución de problemas
+
+## HTTPS no se descifra / certificado no funciona
+
+1. Reinstala el certificado CA: borra `~/.mitmproxy` y regenéralo, luego reinstálalo en el navegador/sistema (ver *Primeros pasos*).
+2. Verifica que está instalado:
+   - Firefox: Preferences → Certificates → View Certificates → *Authorities* → busca "mitmproxy".
+   - Chrome: `certutil -d sql:$HOME/.pki/nssdb -L | grep mitmproxy`.
+3. Revisa la config de proxy del navegador: debe ser `localhost:8080` y con "usar para HTTPS" marcado.
+
+## El proxy no captura tráfico
+
+- **Proxy corriendo**: el indicador *proxy* de la barra de estado debe estar en verde.
+- **Config del navegador**: HTTP y HTTPS apuntando a `localhost:8080`.
+- **Certificado**: instalado (ver arriba) si es tráfico HTTPS.
+- **Scope rules**: página **Scope** → revisa las reglas include/exclude; quítalas temporalmente para descartar que estén filtrando el tráfico.
+
+## Puerto en uso (`Address already in use`)
+
+```bash
+lsof -i :5000        # o :8080 — identifica el PID
+kill <PID>
+```
+
+## La app no conecta con el backend
+
+1. Backend vivo: `curl http://localhost:5000/api/projects`.
+2. La pantalla de inicio muestra el error y la ruta del log; pulsa **Reintentar**.
+3. Si el backend escucha en otra dirección, arranca la app con `BLACKWIRE_BASE_URL=http://host:puerto`.
+
+## Una extensión no aparece
+
+- El archivo `.py` existe en `backend/extensions/`.
+- `EXTENSION_META` tiene al menos `name`, `title`, `description` y `default_config`.
+- Existe la función `register()` que retorna la instancia de la clase.
+- **Reinicia el backend** (`make restart`) y revisa la salida en busca de errores.
+
+## Base de datos bloqueada o corrupta
+
+1. Detén y reinicia BlackWire, esperando unos segundos a que se cierren las conexiones.
+2. Verifica integridad: `sqlite3 projects/mi-proyecto/blackwire.db "PRAGMA integrity_check;"`.
+3. Respalda antes de recuperar: copia el `.db` y usa `.dump` para reconstruirlo.
+
+## No puedo detener el servidor
+
+1. **Archivo → Apagar backend**, o el endpoint de apagado: `curl -X POST http://localhost:5000/api/shutdown`.
+2. Localiza y mata el proceso: `ps aux | grep main.py` → `kill <PID>`.
+3. Forzar: `pkill -9 -f "python.*main.py"` y `pkill -9 -f mitmproxy`.
+
+---
+
+**Recursos:** código fuente e issues en [github.com/Glitchboi-sudo/Blackwire](https://github.com/Glitchboi-sudo/Blackwire).
+"#;
+
+#[derive(Debug, PartialEq)]
+enum Block {
+    Heading(u8, String),
+    Paragraph(String),
+    Code(String),
+    Quote(String),
+    ListItem {
+        ordered: Option<usize>,
+        indent: usize,
+        text: String,
+    },
+    Table(Vec<Vec<String>>),
+    Rule,
+}
+
+#[derive(Debug, PartialEq)]
+enum Inline {
+    Text(String),
+    Bold(String),
+    Italic(String),
+    Code(String),
+    Link(String, String),
+}
+
+fn is_table_row(line: &str) -> bool {
+    let t = line.trim();
+    t.starts_with('|') && t.ends_with('|') && t.matches('|').count() >= 2
+}
+
+fn is_table_sep(line: &str) -> bool {
+    let t = line.trim();
+    is_table_row(t) && t.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
+}
+
+fn split_table_row(line: &str) -> Vec<String> {
+    line.trim()
+        .trim_matches('|')
+        .split('|')
+        .map(|c| c.trim().to_string())
+        .collect()
+}
+
+fn parse_heading(line: &str) -> Option<(u8, String)> {
+    let hashes = line.bytes().take_while(|&b| b == b'#').count();
+    if (1..=6).contains(&hashes) && line[hashes..].starts_with(' ') {
+        Some((hashes as u8, line[hashes + 1..].trim().to_string()))
+    } else {
+        None
+    }
+}
+
+fn is_rule(line: &str) -> bool {
+    let t = line.trim();
+    t.len() >= 3
+        && (t.chars().all(|c| c == '-')
+            || t.chars().all(|c| c == '*')
+            || t.chars().all(|c| c == '_'))
+}
+
+fn parse_list_item(line: &str) -> Option<Block> {
+    let indent_spaces = line.len() - line.trim_start().len();
+    let t = line.trim_start();
+    let (ordered, text) = if let Some(rest) = t.strip_prefix("- ").or_else(|| t.strip_prefix("* ")) {
+        (None, rest)
+    } else {
+        let digits = t.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if digits > 0 && t[digits..].starts_with(". ") {
+            (t[..digits].parse::<usize>().ok(), &t[digits + 2..])
+        } else {
+            return None;
+        }
+    };
+    Some(Block::ListItem {
+        ordered,
+        indent: indent_spaces / 2,
+        text: text.trim().to_string(),
+    })
+}
+
+fn starts_block(lines: &[&str], i: usize) -> bool {
+    let line = lines[i];
+    line.trim_start().starts_with("```")
+        || parse_heading(line).is_some()
+        || line.starts_with('>')
+        || parse_list_item(line).is_some()
+        || (is_table_row(line)
+            && (is_table_sep(line) || (i + 1 < lines.len() && is_table_sep(lines[i + 1]))))
+}
+
+fn parse_blocks(md: &str) -> Vec<Block> {
+    let lines: Vec<&str> = md.lines().collect();
+    let mut blocks = Vec::new();
+    let mut i = 0;
+
+    while i < lines.len() {
+        let line = lines[i];
+
+        if line.trim_start().starts_with("```") {
+            let mut body = Vec::new();
+            i += 1;
+            while i < lines.len() && !lines[i].trim_start().starts_with("```") {
+                body.push(lines[i]);
+                i += 1;
+            }
+            i += 1;
+            blocks.push(Block::Code(body.join("\n")));
+            continue;
+        }
+
+        if is_table_row(line) && !is_table_sep(line) && i + 1 < lines.len() && is_table_sep(lines[i + 1]) {
+            let mut rows = vec![split_table_row(line)];
+            i += 2;
+            while i < lines.len() && is_table_row(lines[i]) {
+                rows.push(split_table_row(lines[i]));
+                i += 1;
+            }
+            blocks.push(Block::Table(rows));
+            continue;
+        }
+
+        if let Some((level, text)) = parse_heading(line) {
+            blocks.push(Block::Heading(level, text));
+            i += 1;
+            continue;
+        }
+
+        if is_rule(line) {
+            blocks.push(Block::Rule);
+            i += 1;
+            continue;
+        }
+
+        if line.starts_with('>') {
+            let mut quote = Vec::new();
+            while i < lines.len() && lines[i].starts_with('>') {
+                quote.push(lines[i].trim_start_matches('>').trim());
+                i += 1;
+            }
+            blocks.push(Block::Quote(quote.join(" ")));
+            continue;
+        }
+
+        if let Some(item) = parse_list_item(line) {
+            blocks.push(item);
+            i += 1;
+            continue;
+        }
+
+        if line.trim().is_empty() {
+            i += 1;
+            continue;
+        }
+
+        let mut para = vec![line.trim()];
+        i += 1;
+        while i < lines.len() && !lines[i].trim().is_empty() && !starts_block(&lines, i) {
+            para.push(lines[i].trim());
+            i += 1;
+        }
+        blocks.push(Block::Paragraph(para.join(" ")));
+    }
+
+    blocks
+}
+
+fn parse_inline(text: &str) -> Vec<Inline> {
+    fn flush(plain: &mut String, out: &mut Vec<Inline>) {
+        if !plain.is_empty() {
+            out.push(Inline::Text(std::mem::take(plain)));
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut plain = String::new();
+    let mut s = text;
+
+    while !s.is_empty() {
+        let next = [
+            s.find('`').map(|i| (i, '`')),
+            s.find('*').map(|i| (i, '*')),
+            s.find('[').map(|i| (i, '[')),
+        ]
+        .into_iter()
+        .flatten()
+        .min_by_key(|(i, _)| *i);
+
+        let Some((i, marker)) = next else {
+            plain.push_str(s);
+            break;
+        };
+
+        match marker {
+            '`' => {
+                plain.push_str(&s[..i]);
+                let after = &s[i + 1..];
+                match after.find('`') {
+                    Some(end) => {
+                        flush(&mut plain, &mut out);
+                        out.push(Inline::Code(after[..end].to_string()));
+                        s = &after[end + 1..];
+                    }
+                    None => {
+                        plain.push('`');
+                        s = after;
+                    }
+                }
+            }
+            '*' => {
+                let rest = &s[i..];
+                if let Some(after) = rest.strip_prefix("**") {
+                    if let Some(end) = after.find("**") {
+                        plain.push_str(&s[..i]);
+                        flush(&mut plain, &mut out);
+                        out.push(Inline::Bold(after[..end].to_string()));
+                        s = &after[end + 2..];
+                        continue;
+                    }
+                }
+                if let Some(after) = rest.strip_prefix('*') {
+                    if !after.starts_with('*') {
+                        if let Some(end) = after.find('*') {
+                            if end > 0 {
+                                plain.push_str(&s[..i]);
+                                flush(&mut plain, &mut out);
+                                out.push(Inline::Italic(after[..end].to_string()));
+                                s = &after[end + 1..];
+                                continue;
+                            }
+                        }
+                    }
+                }
+                plain.push_str(&s[..i + 1]);
+                s = &s[i + 1..];
+            }
+            _ => {
+                if let Some(rel) = s[i..].find("](") {
+                    let label = &s[i + 1..i + rel];
+                    let after = &s[i + rel + 2..];
+                    if let Some(pend) = after.find(')') {
+                        plain.push_str(&s[..i]);
+                        flush(&mut plain, &mut out);
+                        out.push(Inline::Link(label.to_string(), after[..pend].to_string()));
+                        s = &after[pend + 1..];
+                        continue;
+                    }
+                }
+                plain.push_str(&s[..i + 1]);
+                s = &s[i + 1..];
+            }
+        }
+    }
+
+    flush(&mut plain, &mut out);
+    out
+}
+
+fn render_segments(ui: &mut egui::Ui, text: &str, weak: bool) {
+    for seg in parse_inline(text) {
+        match seg {
+            Inline::Text(t) => {
+                let rt = egui::RichText::new(t);
+                ui.label(if weak { rt.weak() } else { rt });
+            }
+            Inline::Bold(t) => {
+                let rt = egui::RichText::new(t).strong();
+                ui.label(if weak { rt.weak() } else { rt });
+            }
+            Inline::Italic(t) => {
+                let rt = egui::RichText::new(t).italics();
+                ui.label(if weak { rt.weak() } else { rt });
+            }
+            Inline::Code(t) => {
+                ui.label(egui::RichText::new(t).monospace().color(crate::theme::current().accent));
+            }
+            Inline::Link(label, url) => {
+                ui.hyperlink_to(label, url);
+            }
+        }
+    }
+}
+
+fn render_inline(ui: &mut egui::Ui, text: &str, weak: bool) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        render_segments(ui, text, weak);
+    });
+}
+
+fn render_markdown(ui: &mut egui::Ui, md: &str) {
+    for block in parse_blocks(md) {
+        match block {
+            Block::Heading(level, text) => {
+                ui.add_space(if level == 1 { 4.0 } else { 10.0 });
+                let size = match level {
+                    1 => 22.0,
+                    2 => 17.0,
+                    _ => 15.0,
+                };
+                ui.label(egui::RichText::new(text).size(size).strong());
+                ui.add_space(2.0);
+            }
+            Block::Paragraph(text) => render_inline(ui, &text, false),
+            Block::Code(code) => {
+                egui::Frame::new()
+                    .fill(ui.visuals().code_bg_color)
+                    .inner_margin(egui::Margin::same(8))
+                    .corner_radius(4.0)
+                    .show(ui, |ui| {
+                        ui.label(egui::RichText::new(code).monospace());
+                    });
+            }
+            Block::Quote(text) => {
+                egui::Frame::new()
+                    .fill(ui.visuals().code_bg_color)
+                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .corner_radius(4.0)
+                    .show(ui, |ui| {
+                        render_inline(ui, &text, true);
+                    });
+            }
+            Block::ListItem {
+                ordered,
+                indent,
+                text,
+            } => {
+                ui.horizontal(|ui| {
+                    ui.add_space(indent as f32 * 16.0);
+                    let bullet = match ordered {
+                        Some(n) => format!("{n}."),
+                        None => "•".to_string(),
+                    };
+                    ui.label(bullet);
+                    render_inline(ui, &text, false);
+                });
+            }
+            Block::Table(rows) => {
+                ui.add_space(4.0);
+                egui::Grid::new(ui.id().with("tbl"))
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for (r, row) in rows.iter().enumerate() {
+                            for cell in row {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 0.0;
+                                    if r == 0 {
+                                        let plain = cell.replace(['*', '`'], "");
+                                        ui.label(egui::RichText::new(plain).strong());
+                                    } else {
+                                        render_segments(ui, cell, false);
+                                    }
+                                });
+                            }
+                            ui.end_row();
+                        }
+                    });
+                ui.add_space(4.0);
+            }
+            Block::Rule => {
+                ui.separator();
+            }
+        }
+    }
+}
+
+pub struct WikiTab {
+    selected: usize,
+}
+
+impl WikiTab {
+    pub fn new() -> Self {
+        Self { selected: 0 }
+    }
+}
+
+impl Tab for WikiTab {
+    fn ui(&mut self, ui: &mut egui::Ui, _ctx: &AppCtx) {
+        egui::Panel::left("wiki_nav")
+            .resizable(true)
+            .default_size(170.0)
+            .size_range(120.0..=280.0)
+            .show(ui, |ui| {
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new("Wiki").strong());
+                ui.separator();
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for (i, page) in WIKI_PAGES.iter().enumerate() {
+                        if ui.selectable_label(self.selected == i, page.title).clicked() {
+                            self.selected = i;
+                        }
+                    }
+                });
+            });
+
+        let page = &WIKI_PAGES[self.selected];
+        egui::ScrollArea::vertical()
+            .id_salt(page.id)
+            .auto_shrink([false; 2])
+            .show(ui, |ui| {
+                ui.add_space(6.0);
+                render_markdown(ui, page.md);
+                ui.add_space(12.0);
+            });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_heading_levels() {
+        assert_eq!(
+            parse_heading("# Intro"),
+            Some((1, "Intro".to_string()))
+        );
+        assert_eq!(
+            parse_heading("### Sub"),
+            Some((3, "Sub".to_string()))
+        );
+        assert_eq!(parse_heading("#NoSpace"), None);
+        assert_eq!(parse_heading("####### demasiado"), None);
+    }
+
+    #[test]
+    fn code_fence_block() {
+        let blocks = parse_blocks("```bash\nsudo x\nsudo y\n```\n");
+        assert_eq!(blocks, vec![Block::Code("sudo x\nsudo y".to_string())]);
+    }
+
+    #[test]
+    fn table_block() {
+        let md = "| A | B |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n";
+        let blocks = parse_blocks(md);
+        assert_eq!(
+            blocks,
+            vec![Block::Table(vec![
+                vec!["A".to_string(), "B".to_string()],
+                vec!["1".to_string(), "2".to_string()],
+                vec!["3".to_string(), "4".to_string()],
+            ])]
+        );
+    }
+
+    #[test]
+    fn list_items_ordered_and_nested() {
+        let blocks = parse_blocks("1. uno\n   - anidado\n- simple\n");
+        assert_eq!(
+            blocks,
+            vec![
+                Block::ListItem {
+                    ordered: Some(1),
+                    indent: 0,
+                    text: "uno".to_string()
+                },
+                Block::ListItem {
+                    ordered: None,
+                    indent: 1,
+                    text: "anidado".to_string()
+                },
+                Block::ListItem {
+                    ordered: None,
+                    indent: 0,
+                    text: "simple".to_string()
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn quote_joins_lines() {
+        let blocks = parse_blocks("> primera\n> segunda\n");
+        assert_eq!(blocks, vec![Block::Quote("primera segunda".to_string())]);
+    }
+
+    #[test]
+    fn paragraphs_merge_lines() {
+        let blocks = parse_blocks("linea uno\nlinea dos\n\notro\n");
+        assert_eq!(
+            blocks,
+            vec![
+                Block::Paragraph("linea uno linea dos".to_string()),
+                Block::Paragraph("otro".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn inline_bold_code_link() {
+        assert_eq!(
+            parse_inline("a **b** `c` [l](https://x)"),
+            vec![
+                Inline::Text("a ".to_string()),
+                Inline::Bold("b".to_string()),
+                Inline::Text(" ".to_string()),
+                Inline::Code("c".to_string()),
+                Inline::Text(" ".to_string()),
+                Inline::Link("l".to_string(), "https://x".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn inline_italic_and_unclosed() {
+        assert_eq!(
+            parse_inline("*em* y `sin cerrar"),
+            vec![
+                Inline::Italic("em".to_string()),
+                Inline::Text(" y `sin cerrar".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn inline_double_star_not_italic() {
+        assert_eq!(
+            parse_inline("**x**"),
+            vec![Inline::Bold("x".to_string())]
+        );
+    }
+
+    /// Los atajos que cita la guía deben ser los de fábrica.
+    #[test]
+    fn documented_shortcuts_exist() {
+        let rows = parse_blocks(INTRO_MD).into_iter().find_map(|b| match b {
+            Block::Table(rows) => Some(rows),
+            _ => None,
+        });
+        for row in rows.expect("tabla de atajos").iter().skip(1) {
+            let keys = row[0].trim_matches('`');
+            let known = crate::commands::COMMANDS.iter().any(|c| c.shortcut == keys);
+            assert!(known || keys == "Ctrl+Enter", "{keys}");
+        }
+    }
+
+    #[test]
+    fn all_pages_parse_nonempty() {
+        for page in WIKI_PAGES {
+            let blocks = parse_blocks(page.md);
+            assert!(!blocks.is_empty(), "página {} vacía", page.id);
+            assert!(
+                matches!(blocks[0], Block::Heading(1, _)),
+                "página {} no abre con H1",
+                page.id
+            );
+        }
+    }
+}

@@ -19,7 +19,7 @@
 
 ## ¿Qué es BlackWire?
 
-**BlackWire** es un proxy interceptor HTTP/HTTPS de código abierto diseñado para **pruebas de seguridad**, **análisis de tráfico web** y **debugging de aplicaciones**. Ofrece una alternativa ligera, portable y extensible a herramientas como Burp Suite o OWASP ZAP, con una **app de escritorio nativa (PySide6/Qt)** sobre un potente backend basado en mitmproxy.
+**BlackWire** es un proxy interceptor HTTP/HTTPS de código abierto diseñado para **pruebas de seguridad**, **análisis de tráfico web** y **debugging de aplicaciones**. Ofrece una alternativa ligera, portable y extensible a herramientas como Burp Suite o OWASP ZAP, con una **app de escritorio nativa (Rust/egui)** sobre un potente backend basado en mitmproxy.
 
 > **Nota (v2.0.0):** la interfaz web fue retirada (EOL). La única UI es la app de escritorio nativa; el backend sigue vivo y es consumido por esa app vía REST + WebSocket.
 
@@ -28,7 +28,7 @@
 - **Para Pentesters**: Interceptor completo, HTTPQL, Collections, Sensitive Discovery
 - **Portable**: Sin instalación compleja
 - **Extensible**: Sistema de plugins en Python con UI auto-generada
-- **Nativo**: App de escritorio PySide6/Qt, 17 temas, Import/Export compatible con Burp Suite
+- **Nativo**: App de escritorio Rust/egui, 17 temas, Import/Export compatible con Burp Suite
 - **IA-ready**: Servidor MCP integrado para que agentes de IA conduzcan BlackWire
 
 ---
@@ -46,13 +46,14 @@ make install
 # 2. Arrancar el backend (FastAPI + mitmproxy) en segundo plano
 make start
 
-# 3. Lanzar la app de escritorio nativa (requiere PySide6 en el host)
-python desktop/run.py
+# 3. Lanzar la app de escritorio nativa (requiere Rust en el host)
+cargo run --release --manifest-path desktop-rs/Cargo.toml
 ```
 
 > Los comandos del backend viven en el `Makefile` (`make help`): `make serve` (primer plano),
 > `make start`/`make stop`, `make restart`, `make clean`. La app de escritorio también puede
-> correr su smoke test headless: `python desktop/run.py --selftest`.
+> correr su smoke test headless: `blackwire-desktop --selftest`. Detalles y estado en
+> [`desktop-rs/STATE.md`](desktop-rs/STATE.md).
 
 ### Versión Desktop (Producción)
 
@@ -60,7 +61,7 @@ python desktop/run.py
 [`Releases`](https://github.com/Glitchboi-sudo/Blackwire/releases) 
 
 **Características:**
--  Aplicación de escritorio nativa (PySide6/Qt, empaquetada con PyInstaller)
+-  Aplicación de escritorio nativa (Rust/egui, un solo binario)
 -  Backend aislado en Docker (seguridad), gestionado por la propia GUI
 -  Servidor MCP integrado (`blackwire-desktop --mcp`) para agentes de IA
 -  Bundles para Linux, macOS y Windows
@@ -209,7 +210,7 @@ Gracias por el apoyo de **[Lychi3](https://www.linkedin.com/in/carlos-polanco-ma
 **Tecnologías:**
 - [mitmproxy](https://mitmproxy.org/) — Motor de proxy
 - [FastAPI](https://fastapi.tiangolo.com/) — Backend API
-- [PySide6 / Qt](https://doc.qt.io/qtforpython/) — App de escritorio nativa
+- [egui](https://github.com/emilk/egui) — App de escritorio nativa
 - [PyInstaller](https://pyinstaller.org/) — Empaquetado de escritorio
 - [MCP](https://modelcontextprotocol.io/) — Servidor para agentes de IA
 - [SQLite](https://www.sqlite.org/) — Base de datos

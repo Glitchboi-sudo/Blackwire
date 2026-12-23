@@ -1,0 +1,36 @@
+[package]
+name = "blackwire-desktop"
+version = "2.5.0"
+edition = "2024"
+description = "Blackwire: native HTTP/HTTPS intercepting proxy UI"
+license = "AGPL-3.0-only"
+
+[dependencies]
+anyhow = "1.0.104"
+base64 = "0.23.1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+directories = "6.0.0"
+eframe = { version = "0.36.2", features = ["persistence"] }
+egui = "0.36.2"
+egui_extras = "0.36.2"
+fancy-regex = "0.16"
+futures-util = "0.3.34"
+quick-xml = "0.43.0"
+regex = "1.13.1"
+reqwest = { version = "0.13.5", features = ["rustls", "gzip", "stream", "multipart", "json"], default-features = false }
+rfd = "0.17.2"
+serde = { version = "1.0.229", features = ["derive"] }
+# preserve_order: headers y JSON se muestran/reenvían en su orden original.
+# arbitrary_precision: los enteros de más de 64 bits no pasan a float.
+serde_json = { version = "1.0.151", features = ["preserve_order", "arbitrary_precision"] }
+similar = "3.2.0"
+thiserror = "2.0.21"
+tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "sync", "time", "process"] }
+tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-native-roots"] }
+url = "2.5.8"
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 1
+strip = true

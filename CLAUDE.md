@@ -7,6 +7,8 @@ BlackWire is a self-hosted, portable HTTP/HTTPS proxy interceptor for security t
 
 > **The web UI is EOL (removed).** As of v2.0.0 the React/web frontend has been deleted and is no longer maintained. The **only** interface is the native desktop app (PySide6/Qt) in [`desktop/`](desktop/); it runs on the host, consumes the backend over REST + WebSocket, and manages the backend as a Docker container ([`desktop/blackwire_desktop/docker_runtime.py`](desktop/blackwire_desktop/docker_runtime.py)). It is packaged with PyInstaller ([`packaging/blackwire-desktop.spec`](packaging/blackwire-desktop.spec)) and produced, with the backend Docker image, by `.github/workflows/desktop.yml` on a `v*` tag. An MCP server ([`mcp_server/`](mcp_server/), launchable as `blackwire-desktop --mcp`) exposes Blackwire to AI agents. **All new UI work goes in `desktop/`, never a web frontend.**
 
+> **The desktop app is now Rust.** As of v2.5.0 releases ship the Rust/egui app in [`desktop-rs/`](desktop-rs/) (see [`desktop-rs/STATE.md`](desktop-rs/STATE.md)), which also contains the MCP server. `desktop/` (PySide6) and `mcp_server/` are kept as the reference implementation and are no longer packaged. **New UI work goes in `desktop-rs/`.**
+
 # Current State
 Built and verified: proxy interception, **Repeater**, **HTTPQL** filtering, **Site Map**, **Sensitive Discovery** (50+ patterns + Shannon entropy), **JWT analyzer**, **Cipher** (chainable encode/hash/crypto ops), **WebSocket viewer**, **Collections** with JSONPath variables, **Session rules**, **Compare** (LCS diff), Git integration, Burp-compatible import/export, 15 themes, and the **extension system**.
 

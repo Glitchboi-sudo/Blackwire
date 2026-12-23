@@ -3,10 +3,12 @@ mitmproxy addon for Blackwire
 Captures HTTP/WebSocket traffic, supports interception and scope filtering
 """
 
+import asyncio
 import json
 import time
 import hashlib
 import re
+import uuid
 import importlib.util
 from pathlib import Path
 from urllib.parse import urlparse
@@ -183,26 +185,48 @@ def truncate_body(body: bytes, max_size: int = MAX_BODY_SIZE) -> str:
     return text
 
 
-def send_to_backend(endpoint: str, data: dict, retries: int = 2):
-    """Send data to backend with retry support for high-volume traffic"""
+def body_text(message: http.Message) -> str:
+    """Body for storage. Never raises on a corrupt Content-Encoding: the raw
+    bytes are kept instead of losing the whole capture."""
+    return truncate_body(message.get_content(strict=False))
+
+
+def send_capture(data: dict) -> None:
+    """Store a capture in the background. `capture_id` makes retries idempotent."""
+    data["capture_id"] = uuid.uuid4().hex
+    _threading.Thread(
+        target=send_to_backend, args=("/api/internal/request", data)
+    ).start()
+
+
+def send_to_backend(endpoint: str, data: dict, retries: int = 4):
+    """Send data to backend, retrying on connection errors and 5xx answers."""
     for attempt in range(retries + 1):
         try:
-            with httpx.Client(timeout=15) as client:
+            # Mayor que la espera de SQLite en el backend (30 s).
+            with httpx.Client(timeout=45) as client:
                 r = client.post(f"{BACKEND_URL}{endpoint}", json=data)
                 if VERBOSE:
                     _alog.info(f"[blackwire][backend] POST {endpoint} -> {r.status_code}")
+                if r.status_code >= 500:
+                    r.raise_for_status()
                 return
         except Exception as e:
             if attempt < retries:
-                time.sleep(0.1 * (attempt + 1))
+                time.sleep(0.2 * 2 ** attempt)
                 continue
             if VERBOSE:
                 _alog.warning(f"[blackwire][backend] POST {endpoint} failed after {retries + 1} attempts: {e}")
             _alog.warning(f"Backend error: {e}")
 
 
-def wait_for_action(request_id: str, timeout: int = 300, resp: bool = False) -> dict:
+async def wait_for_action(
+    request_id: str, timeout: int = 300, resp: bool = False
+) -> dict:
     """Wait for user action on an intercepted request (resp=False) or response.
+
+    Must stay async: a blocking wait freezes mitmproxy's event loop, so every
+    other request would hang, unseen, until this one is resolved.
 
     Responses use a distinct action-file prefix (`.action_resp_{id}.json`) so a
     request and its response never collide on the same id, matching the backend
@@ -231,7 +255,7 @@ def wait_for_action(request_id: str, timeout: int = 300, resp: bool = False) -> 
                 return action
             except:
                 pass
-        time.sleep(0.1)
+        await asyncio.sleep(0.1)
 
     # Timeout - forward by default
     _alog.warning(f"[blackwire][intercept] timeout waiting for action; forwarding {request_id}")
@@ -342,14 +366,14 @@ class BlackwireAddon:
         except Exception:
             pass
 
-    def request(self, flow: http.HTTPFlow):
+    async def request(self, flow: http.HTTPFlow):
         """Handle incoming request - check for interception"""
         try:
-            self._handle_request(flow)
+            await self._handle_request(flow)
         except Exception as e:
             _alog.warning(f"[blackwire] error in request hook for {flow.request.pretty_url}: {e}")
 
-    def _handle_request(self, flow: http.HTTPFlow):
+    async def _handle_request(self, flow: http.HTTPFlow):
         # Reload config to get latest settings
         self.reload_config()
 
@@ -389,7 +413,7 @@ class BlackwireAddon:
                 "method": flow.request.method,
                 "url": url,
                 "headers": dict(flow.request.headers),
-                "body": truncate_body(flow.request.content)
+                "body": body_text(flow.request)
             }
 
             import threading
@@ -400,7 +424,7 @@ class BlackwireAddon:
 
             # Wait for user action
             _alog.info(f"Intercepted: {flow.request.method} {url}")
-            action = wait_for_action(request_id)
+            action = await wait_for_action(request_id)
 
             if action.get("action") == "drop":
                 _alog.info(f"Dropped: {url}")
@@ -420,8 +444,11 @@ class BlackwireAddon:
                         flow.request.headers.clear()
                         for k, v in modified["headers"].items():
                             flow.request.headers[k] = v
-                    if "body" in modified and modified["body"]:
-                        flow.request.content = modified["body"].encode()
+                    body = modified.get("body")
+                    # Solo si cambió: también permite vaciarlo, y no reescribe
+                    # un body binario o truncado que el usuario no tocó.
+                    if body is not None and body != (intercept_data["body"] or ""):
+                        flow.request.content = body.encode()
 
                 if modified:
                     vlog(f"Applied modifications for {request_id}: keys={list(modified.keys())}")
@@ -432,7 +459,7 @@ class BlackwireAddon:
                     vlog(f"Will intercept response for {request_id} {url}")
                 _alog.info(f"Forwarded: {url}")
 
-    def response(self, flow: http.HTTPFlow):
+    async def response(self, flow: http.HTTPFlow):
         """Capture response and send to backend"""
         try:
             if should_filter(flow.request.pretty_url):
@@ -476,10 +503,10 @@ class BlackwireAddon:
                     "method": flow.request.method,
                     "url": url,
                     "req_headers": dict(flow.request.headers),
-                    "req_body": truncate_body(flow.request.content),
+                    "req_body": body_text(flow.request),
                     "status_code": flow.response.status_code,
                     "headers": dict(flow.response.headers),
-                    "body": truncate_body(flow.response.content),
+                    "body": body_text(flow.response),
                 }
 
                 import threading
@@ -489,7 +516,7 @@ class BlackwireAddon:
                 ).start()
 
                 _alog.info(f"Response intercepted: {flow.request.method} {url} {flow.response.status_code}")
-                action = wait_for_action(response_id, resp=True)
+                action = await wait_for_action(response_id, resp=True)
 
                 if action.get("action") == "drop":
                     _alog.warning(f"[blackwire][intercept] response dropped {response_id} {url}")
@@ -514,7 +541,7 @@ class BlackwireAddon:
                 "method": flow.request.method,
                 "url": url,
                 "headers": dict(flow.request.headers),
-                "body": truncate_body(flow.request.content),
+                "body": body_text(flow.request),
                 "request_type": "http",
                 "in_scope": in_scope
             }
@@ -522,13 +549,9 @@ class BlackwireAddon:
             if flow.response:
                 data["response_status"] = flow.response.status_code
                 data["response_headers"] = dict(flow.response.headers)
-                data["response_body"] = truncate_body(flow.response.content)
+                data["response_body"] = body_text(flow.response)
 
-            import threading
-            threading.Thread(
-                target=send_to_backend,
-                args=("/api/internal/request", data)
-            ).start()
+            send_capture(data)
         except Exception as e:
             _alog.warning(f"[blackwire] error in response hook for {flow.request.pretty_url}: {e}")
 
@@ -552,11 +575,7 @@ class BlackwireAddon:
             "response_body": f"[WebSocket {'↑' if message.from_client else '↓'}]"
         }
 
-        import threading
-        threading.Thread(
-            target=send_to_backend,
-            args=("/api/internal/request", data)
-        ).start()
+        send_capture(data)
 
     def error(self, flow: http.HTTPFlow):
         """Handle errors in the proxy flow to prevent 502s"""
@@ -579,18 +598,15 @@ class BlackwireAddon:
                     "method": flow.request.method,
                     "url": url,
                     "headers": dict(flow.request.headers),
-                    "body": "",
+                    "body": body_text(flow.request),
                     "request_type": "http",
-                    "in_scope": False,
+                    "in_scope": match_scope(url, self.config.get("scope_rules", [])),
                     "response_status": 502,
                     "response_headers": {"X-Blackwire-Error": error_msg},
                     "response_body": f"[Proxy Error: {error_msg}]"
                 }
 
-                _threading.Thread(
-                    target=send_to_backend,
-                    args=("/api/internal/request", data)
-                ).start()
+                send_capture(data)
         except Exception as e:
             _alog.error(f"[blackwire] Error in error handler: {e}")
 
