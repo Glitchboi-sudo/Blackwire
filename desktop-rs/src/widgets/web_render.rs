@@ -99,11 +99,14 @@ pub struct WebRender {
     actual_size: bool,
     job: Option<Job>,
     texture: Option<egui::TextureHandle>,
+    /// La página no pinta nada (p. ej. solo carga scripts).
+    blank: bool,
     error: Option<String>,
 }
 
 impl WebRender {
-    /// Dibuja la página. Devuelve `false` si no se pudo y toca la vista simple.
+    /// Dibuja la página. Devuelve `false` si no se pudo, o salió vacía, y
+    /// toca la vista simple.
     pub fn show(&mut self, ui: &mut egui::Ui, page: &Page) -> bool {
         if self.page.as_ref() != Some(page) {
             self.page = Some(page.clone());
@@ -139,6 +142,14 @@ impl WebRender {
             return false;
         }
         let Some(texture) = &self.texture else { return true };
+        if self.blank {
+            ui.label(
+                "Esta página no dibuja nada por sí sola: su contenido lo pone \
+                 JavaScript o un iframe, que aquí están bloqueados. El HTML completo \
+                 está en Pretty y Raw; si contiene texto, se muestra debajo.",
+            );
+            return false;
+        }
         let scroll = if self.actual_size {
             egui::ScrollArea::both()
         } else {
@@ -182,6 +193,7 @@ impl WebRender {
         match job.rx.try_recv() {
             Err(TryRecvError::Empty) => return,
             Ok(Ok(image)) => {
+                self.blank = is_blank(&image);
                 let options = egui::TextureOptions::LINEAR;
                 self.texture = Some(ctx.load_texture("web_render", image, options));
             }
@@ -192,6 +204,10 @@ impl WebRender {
         }
         self.job = None;
     }
+}
+
+fn is_blank(image: &egui::ColorImage) -> bool {
+    image.pixels.windows(2).all(|p| p[0] == p[1])
 }
 
 /// Ejecuta el dibujo en este hilo; `None` si se canceló.
@@ -620,6 +636,16 @@ mod tests {
         hits.sort();
         hits.dedup();
         assert_eq!(hits, ["/estilo.css", "/x.png"]);
+    }
+
+    #[test]
+    fn a_page_that_only_loads_scripts_is_reported_as_blank() {
+        let head = "HTTP 200\nContent-Type: text/html";
+        let page = |body| Page::new(head, body, None).unwrap();
+        let empty = page("<html><head><script src=a.js></script></head><body></body>");
+        let Some(image) = draw_now(&empty, false) else { return };
+        assert!(is_blank(&image));
+        assert!(!is_blank(&draw_now(&page("<p>hola</p>"), false).unwrap()));
     }
 
     #[test]

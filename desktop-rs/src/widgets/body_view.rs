@@ -157,7 +157,8 @@ impl BodyView {
         if self.mode == Mode::Render {
             let cache = self.cache.as_ref().expect("cache recién calculada");
             let drawn = cache.page.as_ref().is_some_and(|p| self.web.show(ui, p));
-            if !drawn {
+            // Con página pero sin texto, `web` ya explicó el motivo.
+            if !drawn && (cache.page.is_none() || !cache.render.is_empty()) {
                 render_ui(ui, &cache.render);
             }
             return;
@@ -886,6 +887,13 @@ mod tests {
         assert_eq!(char_slice("añb", 1..2), "ñ");
         assert_eq!(char_slice("añb", 2..99), "b");
         assert_eq!(char_slice("añb", 2..1), "");
+    }
+
+    #[test]
+    fn blocked_iframes_still_show_their_fallback_text() {
+        let lines = html_preview("<iframe src=/x>Request unsuccessful. ID: 1</iframe>");
+        assert_eq!(lines[0].text, "Request unsuccessful. ID: 1");
+        assert!(html_preview("<head><script src=a></script></head>").is_empty());
     }
 
     #[test]
