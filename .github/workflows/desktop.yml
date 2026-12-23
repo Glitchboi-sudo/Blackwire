@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 env:
-  BW_VERSION: "2.2.0"
+  BW_VERSION: "2.5.0"
 
 jobs:
   # 1) Imagen Docker del backend (compartida por los 3 SO).

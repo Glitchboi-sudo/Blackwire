@@ -523,7 +523,7 @@ dependencies = [
 
 [[package]]
 name = "blackwire-desktop"
-version = "2.2.0"
+version = "2.5.0"
 dependencies = [
  "anyhow",
  "base64",
