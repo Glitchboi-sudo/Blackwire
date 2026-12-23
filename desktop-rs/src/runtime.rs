@@ -19,7 +19,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 
 const CONTAINER: &str = "blackwire";
-const IMAGE: &str = "blackwire:latest";
+/// Una imagen por versión: al actualizar la app se carga la suya, no la anterior.
+const IMAGE: &str = concat!("blackwire:", env!("CARGO_PKG_VERSION"));
 const IMAGE_TARBALL: &str = "blackwire-image.tar.gz";
 const COMPOSE_NAMES: [&str; 2] = ["docker-compose.yml", "docker-compose.runtime.yml"];
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -363,6 +364,7 @@ fn compose(file: &Path, args: &[&str]) -> std::io::Result<Output> {
         cmd.arg("compose");
     }
     cmd.arg("-f").arg(file).args(args);
+    cmd.env("BLACKWIRE_TAG", env!("CARGO_PKG_VERSION"));
     if let Some(dir) = file.parent() {
         cmd.current_dir(dir);
     }

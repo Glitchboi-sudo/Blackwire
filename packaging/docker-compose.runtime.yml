@@ -1,6 +1,8 @@
 services:
   blackwire:
-    image: blackwire:latest
+    # La app fija la etiqueta de su versión: así una actualización no se queda con
+    # la imagen del backend anterior.
+    image: blackwire:${BLACKWIRE_TAG:-latest}
     container_name: blackwire
 
     ports:

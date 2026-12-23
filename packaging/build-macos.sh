@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Construye instaladores macOS desde el .app que genera PyInstaller (BUNDLE):
+# Construye instaladores macOS desde el .app que prepara stage-rust.sh:
 #   .dmg (hdiutil)  y  .pkg (pkgbuild).
 # Uso: packaging/build-macos.sh <version>
 # Requiere dist/Blackwire.app y dist-image/blackwire-image.tar.gz.
 set -uo pipefail
 
-VERSION="${1:-2.1.1}"
+VERSION="${1:-2.2.0}"
 APP="dist/Blackwire.app"
 RES="${APP}/Contents/Resources"
 

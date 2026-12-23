@@ -1,13 +1,13 @@
 ; Inno Setup script — instalador .exe de la app de escritorio Blackwire (Windows).
-; Empaqueta la salida onedir de PyInstaller (dist\blackwire-desktop\) en un
+; Empaqueta la carpeta de stage-rust.sh (dist\blackwire-desktop\) en un
 ; instalador por-usuario. El build de CI (.github/workflows/desktop.yml) ya ha
 ; colocado docker-compose.yml + blackwire-image.tar.gz junto al ejecutable.
 ;
 ; Compilar:  iscc /DBuildDir=dist\blackwire-desktop packaging\windows-installer.iss
-; Salida:    packaging\Output\Blackwire-Setup-2.1.1-x64.exe
+; Salida:    packaging\Output\Blackwire-Setup-2.2.0-x64.exe
 
 #define MyAppName "Blackwire"
-#define MyAppVersion "2.1.1"
+#define MyAppVersion "2.2.0"
 #define MyAppExeName "blackwire-desktop.exe"
 
 [Setup]

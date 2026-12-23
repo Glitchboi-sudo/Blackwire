@@ -1,12 +1,12 @@
 name: Desktop build
 
-# Construye instaladores NATIVOS de la app de escritorio (PySide6 + PyInstaller),
+# Construye instaladores NATIVOS de la app de escritorio (Rust, desktop-rs/),
 # lo más amplio posible por SO:
 #   Linux   -> .deb, .rpm, .AppImage, .tar.gz
 #   macOS   -> .dmg, .pkg
 #   Windows -> .exe (Inno Setup), .msi (WiX)
-# Se dispara al publicar un tag `v*` (adjunta los instaladores al release) o
-# manualmente desde Actions.
+# Se dispara al publicar un tag `v*` (crea el release si están TODOS los
+# instaladores) o manualmente desde Actions (solo artifacts).
 #
 # La MISMA imagen Docker del backend se construye una vez y se incluye, como
 # tarball, dentro de cada instalador (la GUI gestiona el contenedor en runtime).
@@ -18,10 +18,10 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 env:
-  BW_VERSION: "2.1.1"
+  BW_VERSION: "2.2.0"
 
 jobs:
   # 1) Imagen Docker del backend (compartida por los 3 SO).
@@ -30,9 +30,14 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Construir imagen Docker
-        run: docker build -f packaging/Dockerfile -t blackwire:latest .
+        run: docker build -f packaging/Dockerfile -t "blackwire:${BW_VERSION}" .
+      - name: Pruebas del backend
+        run: |
+          docker run --rm --entrypoint python3 -e BLACKWIRE_DATA=/tmp \
+            -v "$PWD/tests:/app/tests:ro" "blackwire:${BW_VERSION}" \
+            -m unittest discover -s tests
       - name: Exportar imagen como tarball
-        run: docker save blackwire:latest | gzip -c > blackwire-image.tar.gz
+        run: docker save "blackwire:${BW_VERSION}" | gzip -c > blackwire-image.tar.gz
       - uses: actions/upload-artifact@v6
         with:
           name: blackwire-image
@@ -42,8 +47,6 @@ jobs:
   # 2) Instaladores nativos por SO.
   bundle:
     needs: docker-image
-    permissions:
-      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -58,15 +61,15 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
-
-      - name: Instalar dependencias (Python)
+      - name: Rust estable
         shell: bash
         run: |
-          python -m pip install --upgrade pip
-          pip install "PySide6>=6.11" requests websocket-client "mcp>=2.3.0" httpx pyinstaller
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Pruebas
+        shell: bash
+        run: cargo test --locked --manifest-path desktop-rs/Cargo.toml
 
       - name: Descargar la imagen Docker compartida
         uses: actions/download-artifact@v8
@@ -74,9 +77,11 @@ jobs:
           name: blackwire-image
           path: dist-image
 
-      - name: Construir el ejecutable (PyInstaller)
+      - name: Construir el ejecutable
         shell: bash
-        run: pyinstaller --noconfirm packaging/blackwire-desktop.spec
+        run: |
+          cargo build --release --locked --manifest-path desktop-rs/Cargo.toml
+          bash packaging/stage-rust.sh "${BW_VERSION}"
 
       # ---------------- Linux: .deb, .rpm, .AppImage, .tar.gz ----------------
       - name: Herramientas de empaquetado (Linux)
@@ -89,8 +94,6 @@ jobs:
         if: matrix.asset == 'linux'
         shell: bash
         run: |
-          cp packaging/docker-compose.runtime.yml dist/blackwire-desktop/docker-compose.yml
-          cp dist-image/blackwire-image.tar.gz dist/blackwire-desktop/blackwire-image.tar.gz
           bash packaging/build-linux.sh "${BW_VERSION}" dist/blackwire-desktop
 
       # ------------------------- macOS: .dmg, .pkg --------------------------
@@ -106,8 +109,6 @@ jobs:
         if: matrix.asset == 'windows'
         shell: pwsh
         run: |
-          Copy-Item packaging/docker-compose.runtime.yml dist/blackwire-desktop/docker-compose.yml
-          Copy-Item dist-image/blackwire-image.tar.gz dist/blackwire-desktop/blackwire-image.tar.gz
           # Ruta ABSOLUTA: Inno resuelve Source relativo al dir del .iss (packaging/), no al cwd.
           $build = Join-Path $PWD 'dist\blackwire-desktop'
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DBuildDir=$build" "packaging\windows-installer.iss"
@@ -138,18 +139,27 @@ jobs:
             packaging/Output/*.exe
           if-no-files-found: ignore
 
-      - name: Publicar en el release (solo en tag)
-        if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v2
+  # 3) Release: solo desde un tag y solo si están los 8 instaladores.
+  release:
+    if: github.ref_type == 'tag'
+    needs: bundle
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
         with:
-          name: 'Blackwire 2.1 "Buck"'
-          draft: true
-          files: |
-            *.deb
-            *.rpm
-            *.AppImage
-            *.dmg
-            *.pkg
-            *.msi
-            blackwire-desktop-*-linux.tar.gz
-            packaging/Output/*.exe
+          pattern: blackwire-desktop-*
+          path: out
+          merge-multiple: true
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "${GITHUB_REF_NAME}" = "v${BW_VERSION}"
+          mapfile -t files < <(find out -type f | sort)
+          printf '%s\n' "${files[@]}"
+          test "${#files[@]}" -eq 8
+          gh release create "${GITHUB_REF_NAME}" "${files[@]}" --verify-tag \
+            --title "Blackwire ${BW_VERSION}" --notes-file packaging/RELEASE_NOTES.md

@@ -1,6 +1,6 @@
 # Blackwire desktop en Rust (egui): estado del port
 
-Port de `desktop/blackwire_desktop/` (PySide6, v2.1.0) y de `mcp_server/` a un
+Port de `desktop/blackwire_desktop/` (PySide6, v2.1.1) y de `mcp_server/` a un
 único binario. El backend (FastAPI + mitmproxy) no cambia: la app lo consume por
 REST, WebSocket y SSE.
 
@@ -49,15 +49,12 @@ Para desarrollar, usa otro backend con `BLACKWIRE_BASE_URL`, no el de trabajo.
 
 ## Pendiente
 
-- Ejecutar `.github/workflows/desktop-rs.yml`: los instaladores de Linux, macOS y
-  Windows no se han generado ni probado.
-- Probar el arranque con la imagen Docker real (solo se probó con un `docker` falso).
 - Probar Webhook.site contra el servicio real.
 - Probar los diálogos nativos de abrir/guardar y los imports muy grandes.
 - La mayoría de páginas solo están en español, como en Python; se traducen la
   shell, Intercept y MCP.
 - La paleta no ordena por relevancia, igual que en Python.
-- Decidir cuándo este binario sustituye a la app PySide6 en `desktop.yml`.
+- Probar a mano los instaladores en macOS y Windows (CI solo los construye).
 
 ## Limitaciones del backend (afectan a las dos apps)
 

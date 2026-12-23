@@ -1,6 +1,6 @@
 [package]
 name = "blackwire-desktop"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2024"
 description = "Blackwire: native HTTP/HTTPS intercepting proxy UI"
 license = "AGPL-3.0-only"
