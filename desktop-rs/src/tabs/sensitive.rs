@@ -526,6 +526,7 @@ impl SensitiveTab {
             left.strong("Request");
             self.req_view.show_message(left, &detail.request);
             right.strong("Response");
+            self.resp_view.set_url_from(&detail.request);
             self.resp_view.show_message(right, &detail.response);
         });
     }

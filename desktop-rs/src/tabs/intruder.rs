@@ -1051,6 +1051,7 @@ impl IntruderTab {
         });
         let Some(detail) = &self.detail else { return };
         let (req, resp) = (&mut self.req_view, &mut self.resp_view);
+        resp.set_url_from(&detail.request);
         let default = LAYOUT.messages;
         split(
             ui,

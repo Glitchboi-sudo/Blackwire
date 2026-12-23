@@ -14,6 +14,13 @@ const BROWSER_CANDIDATES: &[&str] = &[
     "brave-browser",
     "microsoft-edge",
     "microsoft-edge-stable",
+    // Fuera del PATH en macOS y Windows.
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    "C:/Program Files/Google/Chrome/Application/chrome.exe",
+    "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
+    "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
 ];
 
 pub fn resolve_ca_path() -> Option<PathBuf> {

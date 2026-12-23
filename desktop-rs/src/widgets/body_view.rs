@@ -3,7 +3,7 @@
 //! contextual.
 //!
 //! - Pretty reformatea JSON/XML; Raw queda crudo; Hex hace volcado hexadecimal;
-//!   Render muestra una vista previa HTML segura (sin JS, sin red).
+//!   Render dibuja el HTML como un navegador, sin ejecutar nada (`web_render`).
 //! - Es de solo lectura: el buffer que recibe el `TextEdit` es un `&str`, así
 //!   que se puede seleccionar y copiar pero no alterar la evidencia.
 
@@ -12,6 +12,8 @@ use std::hash::{Hash, Hasher};
 
 use egui::text::{CCursor, LayoutJob, TextFormat};
 use egui::{Color32, FontId, RichText};
+
+use super::web_render::{Page, WebRender};
 
 const HIGHLIGHT_BG: Color32 = Color32::from_rgb(0x9e, 0x6a, 0x03);
 const HIGHLIGHT_FG: Color32 = Color32::from_rgb(0xff, 0xdf, 0x5d);
@@ -50,12 +52,16 @@ struct Cache {
     job: LayoutJob,
     matches: Vec<(usize, usize)>,
     regex_error: Option<String>,
+    /// `None` si no hay HTML que dibujar.
+    page: Option<Page>,
+    /// Versión simplificada, para cuando no hay Chromium.
     render: Vec<RLine>,
 }
 
 #[derive(PartialEq)]
 struct CacheKey {
     text_hash: u64,
+    url: Option<String>,
     mode: Mode,
     search: String,
     case_sensitive: bool,
@@ -77,6 +83,9 @@ pub struct BodyView {
     wrap: bool,
     /// Última selección no pisada por el clic derecho (rango de caracteres).
     selection: std::ops::Range<usize>,
+    /// URL de la que salió el mensaje: resuelve las rutas relativas en Render.
+    url: Option<String>,
+    web: WebRender,
     cache: Option<Cache>,
 }
 
@@ -92,8 +101,23 @@ impl BodyView {
             focus_search: false,
             wrap: true,
             selection: 0..0,
+            url: None,
+            web: WebRender::default(),
             cache: None,
         }
+    }
+
+    /// URL del mensaje que se va a mostrar.
+    pub fn set_url(&mut self, url: &str) {
+        if self.url.as_deref() != Some(url) {
+            self.url = Some(url.to_string());
+        }
+    }
+
+    /// Como [`Self::set_url`], tomada de la primera línea del request.
+    pub fn set_url_from(&mut self, request: &str) {
+        let line = request.lines().next().unwrap_or_default();
+        self.set_url(line.split_whitespace().nth(1).unwrap_or_default());
     }
 
     /// Como [`Self::new`] pero abre en Raw (salidas que deben verse exactas).
@@ -132,7 +156,10 @@ impl BodyView {
         ui.separator();
         if self.mode == Mode::Render {
             let cache = self.cache.as_ref().expect("cache recién calculada");
-            render_ui(ui, &cache.render);
+            let drawn = cache.page.as_ref().is_some_and(|p| self.web.show(ui, p));
+            if !drawn {
+                render_ui(ui, &cache.render);
+            }
             return;
         }
 
@@ -297,6 +324,7 @@ impl BodyView {
         kind.hash(&mut hasher);
         let key = CacheKey {
             text_hash: hasher.finish(),
+            url: self.url.clone(),
             mode: self.mode,
             search: self.search.clone(),
             case_sensitive: self.case_sensitive,
@@ -319,13 +347,18 @@ impl BodyView {
             job: LayoutJob::default(),
             matches: Vec::new(),
             regex_error: None,
+            page: None,
             render: Vec::new(),
         };
         if self.mode == Mode::Render {
-            cache.render = html_preview(match kind {
-                Kind::Message => split_message(text).map_or("", |(_, body)| body),
-                _ => text,
-            });
+            let (head, body) = match kind {
+                Kind::Message => split_message(text).unwrap_or(("", "")),
+                _ => ("", text),
+            };
+            cache.page = Page::new(head, body, self.url.as_deref());
+            if cache.page.is_some() {
+                cache.render = html_preview(body);
+            }
         } else {
             cache.display = match self.mode {
                 Mode::Pretty => pretty(text, kind),

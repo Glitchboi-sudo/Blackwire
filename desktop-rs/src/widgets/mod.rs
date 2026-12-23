@@ -6,6 +6,7 @@ pub mod diff_view;
 pub mod schema_form;
 pub mod split;
 pub mod status_badge;
+mod web_render;
 
 pub use body_view::{BodyView, Kind, split_message};
 pub use code_editor::{CodeEditor, Highlight};

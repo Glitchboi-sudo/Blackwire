@@ -465,6 +465,11 @@ impl RequestTab {
                 ui.monospace(target);
             });
         }
+        match (&response.final_url, &self.sent) {
+            (Some(url), _) => self.view.set_url(url),
+            (None, Some(sent)) => self.view.set_url_from(sent),
+            (None, None) => self.view.set_url(""),
+        }
         self.view.show_message(ui, &self.response_text);
         if follow {
             self.follow(ctx);

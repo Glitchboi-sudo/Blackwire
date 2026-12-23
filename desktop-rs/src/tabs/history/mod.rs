@@ -870,6 +870,7 @@ impl HistoryTab {
                 decode_menu(ui, ctx, text);
             });
             right.strong("Response");
+            self.resp_view.set_url(&d.data.url);
             self.resp_view.show_with(right, &d.response, Kind::Message, |ui, text| {
                 decode_menu(ui, ctx, text);
             });

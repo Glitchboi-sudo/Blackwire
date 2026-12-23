@@ -1239,7 +1239,7 @@ impl CollectionsTab {
             });
             return;
         }
-        let Some(id) = self.selected_item().map(|i| i.id) else {
+        let Some((id, url)) = self.selected_item().map(|i| (i.id, i.url.clone())) else {
             ui.weak("Selecciona un paso o pulsa \"Send Next\"");
             return;
         };
@@ -1264,6 +1264,7 @@ impl CollectionsTab {
                     ui.strong("Variables extraídas");
                     vars_grid(ui, "coll_extracted", &r.extracted);
                 }
+                self.resp_view.set_url(&url);
                 self.resp_view.show_message(ui, &r.message);
             }
         }

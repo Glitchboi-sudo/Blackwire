@@ -170,7 +170,7 @@ sudo trust anchor ~/.mitmproxy/mitmproxy-ca-cert.pem
 
 1. Navega en tu navegador configurado (ej. `http://example.com`).
 2. Abre **Proxy → HTTP history**: verás cada request en tiempo real (id, método, status, URL y hora).
-3. Haz clic en una request: debajo se muestran **Request** y **Response** lado a lado, con las vistas *Pretty*, *Raw*, *Hex* y *Render*, y búsqueda con `Ctrl+F`.
+3. Haz clic en una request: debajo se muestran **Request** y **Response** lado a lado, con las vistas *Pretty*, *Raw*, *Hex* y *Render*, y búsqueda con `Ctrl+F`. *Render* dibuja la página como un navegador, sin ejecutar JavaScript ni usar la red (requiere Chromium o Chrome).
 
 ## 6. Reenviar al Repeater
 
