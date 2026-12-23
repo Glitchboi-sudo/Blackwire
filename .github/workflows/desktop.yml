@@ -33,7 +33,7 @@ jobs:
         run: docker build -f packaging/Dockerfile -t "blackwire:${BW_VERSION}" .
       - name: Pruebas del backend
         run: |
-          docker run --rm --entrypoint python3 -e BLACKWIRE_DATA=/tmp \
+          docker run --rm -w /app --entrypoint python3 -e BLACKWIRE_DATA=/tmp \
             -v "$PWD/tests:/app/tests:ro" "blackwire:${BW_VERSION}" \
             -m unittest discover -s tests
       - name: Exportar imagen como tarball
@@ -162,4 +162,4 @@ jobs:
           printf '%s\n' "${files[@]}"
           test "${#files[@]}" -eq 8
           gh release create "${GITHUB_REF_NAME}" "${files[@]}" --verify-tag \
-            --title "Blackwire ${BW_VERSION}" --notes-file packaging/RELEASE_NOTES.md
+            --title "Blackwire ${BW_VERSION%.*} \"Buck\"" --notes-file packaging/RELEASE_NOTES.md
