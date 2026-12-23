@@ -498,7 +498,7 @@ impl WebhookSiteTab {
             return;
         }
         if self.page == Page::Body {
-            self.body.show_with(ui, &self.detail, Kind::Body, |_, _| {});
+            self.body.show_with(ui, &self.detail, Kind::Body, |_| {});
             return;
         }
         let highlight = match self.page {

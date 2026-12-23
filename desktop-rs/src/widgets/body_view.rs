@@ -81,8 +81,6 @@ pub struct BodyView {
     scroll_to_match: bool,
     focus_search: bool,
     wrap: bool,
-    /// Última selección no pisada por el clic derecho (rango de caracteres).
-    selection: std::ops::Range<usize>,
     /// URL de la que salió el mensaje: resuelve las rutas relativas en Render.
     url: Option<String>,
     web: WebRender,
@@ -100,7 +98,6 @@ impl BodyView {
             scroll_to_match: false,
             focus_search: false,
             wrap: true,
-            selection: 0..0,
             url: None,
             web: WebRender::default(),
             cache: None,
@@ -127,17 +124,17 @@ impl BodyView {
 
     /// Muestra un mensaje HTTP completo.
     pub fn show_message(&mut self, ui: &mut egui::Ui, text: &str) {
-        self.show_with(ui, text, Kind::Message, |_, _| {});
+        self.show_with(ui, text, Kind::Message, |_| {});
     }
 
-    /// Muestra `text`; `menu` añade acciones al menú contextual y recibe la
-    /// selección (o todo el texto si no hay).
+    /// Muestra `text`; `menu` añade acciones propias al menú contextual común
+    /// (`selection`).
     pub fn show_with(
         &mut self,
         ui: &mut egui::Ui,
         text: &str,
         kind: Kind,
-        menu: impl FnOnce(&mut egui::Ui, &str),
+        menu: impl FnOnce(&mut egui::Ui),
     ) {
         ui.push_id("body_view", |ui| self.contents(ui, text, kind, menu));
     }
@@ -147,7 +144,7 @@ impl BodyView {
         ui: &mut egui::Ui,
         text: &str,
         kind: Kind,
-        menu: impl FnOnce(&mut egui::Ui, &str),
+        menu: impl FnOnce(&mut egui::Ui),
     ) {
         ui.set_max_width(ui.available_width());
         self.toolbar(ui);
@@ -198,40 +195,14 @@ impl BodyView {
                     );
                 }
             }
-            // El clic derecho colapsa la selección del TextEdit antes de abrir
-            // el menú: conservar la anterior.
-            let secondary = ui.input(|i| {
-                i.pointer.secondary_down()
-                    || i.pointer.button_released(egui::PointerButton::Secondary)
-            });
-            if !secondary && !resp.context_menu_opened() {
-                self.selection = out
-                    .cursor_range
-                    .map(|r| r.as_sorted_char_range())
-                    .map_or(0..0, |r| r.start.into()..r.end.into());
-            }
             if (resp.has_focus() || resp.hovered())
                 && ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F))
             {
                 open_find = true;
             }
-            let selection = self.selection.clone();
-            resp.context_menu(|ui| {
-                let picked = char_slice(&cache.display, selection.clone());
-                if ui
-                    .add_enabled(!picked.is_empty(), egui::Button::new("Copiar"))
-                    .clicked()
-                {
-                    ui.ctx().copy_text(picked.to_string());
-                    ui.close();
-                }
-                if ui.button("Copiar todo").clicked() {
-                    ui.ctx().copy_text(cache.display.clone());
-                    ui.close();
-                }
+            super::selection::attach(ui, &out, &cache.display, |ui| {
                 ui.separator();
-                menu(ui, if picked.is_empty() { &cache.display } else { picked });
-                ui.separator();
+                menu(ui);
                 if ui.button("Buscar…  Ctrl+F").clicked() {
                     open_find = true;
                     ui.close();
@@ -260,7 +231,6 @@ impl BodyView {
                 if ui.add(egui::Button::selectable(self.mode == m, label)).clicked() {
                     self.mode = m;
                     self.current = 0;
-                    self.selection = 0..0;
                 }
             }
             if self.mode == Mode::Render {
@@ -336,9 +306,6 @@ impl BodyView {
         };
         if self.cache.as_ref().is_some_and(|c| c.key == key) {
             return;
-        }
-        if self.cache.as_ref().is_some_and(|c| c.key.text_hash != key.text_hash) {
-            self.selection = 0..0;
         }
 
         let theme = crate::theme::current();
@@ -421,12 +388,6 @@ fn render_ui(ui: &mut egui::Ui, lines: &[RLine]) {
                 }
             });
     });
-}
-
-/// Subcadena por índices de carácter (los que usa el cursor de egui).
-fn char_slice(text: &str, range: std::ops::Range<usize>) -> &str {
-    let byte = |n: usize| text.char_indices().nth(n).map_or(text.len(), |(i, _)| i);
-    if range.start >= range.end { "" } else { &text[byte(range.start)..byte(range.end)] }
 }
 
 /// Separa head y body en la primera línea en blanco (LF o CRLF).
@@ -880,13 +841,6 @@ mod tests {
         let job = search_job(text, &spans, theme.txt, 12.0, &hits, 1);
         assert_eq!(job.text, text);
         assert!(job.sections.iter().any(|s| s.format.background == CURRENT_BG));
-    }
-
-    #[test]
-    fn char_slice_uses_characters() {
-        assert_eq!(char_slice("añb", 1..2), "ñ");
-        assert_eq!(char_slice("añb", 2..99), "b");
-        assert_eq!(char_slice("añb", 2..1), "");
     }
 
     #[test]

@@ -66,13 +66,15 @@ impl<'a> CodeEditor<'a> {
         let edit = if self.readonly {
             egui::TextEdit::multiline(&mut frozen)
         } else {
-            egui::TextEdit::multiline(self.text)
+            egui::TextEdit::multiline(&mut *self.text)
         };
-        ui.add(
-            edit.font(egui::TextStyle::Monospace)
-                .desired_rows(self.desired_rows)
-                .desired_width(f32::INFINITY)
-                .layouter(&mut layouter),
-        )
+        let out = edit
+            .font(egui::TextStyle::Monospace)
+            .desired_rows(self.desired_rows)
+            .desired_width(f32::INFINITY)
+            .layouter(&mut layouter)
+            .show(ui);
+        super::selection::attach(ui, &out, self.text, |_| {});
+        out.response.response
     }
 }

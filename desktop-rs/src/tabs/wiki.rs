@@ -242,6 +242,8 @@ Escanea el historial en busca de secrets y datos sensibles (el análisis se hace
 
 ## JWT
 
+Clic derecho sobre un token en cualquier request, response o editor → **JWT → Decoder**; si hay varios, **JWT en el texto** los lista. El mismo menú envía lo seleccionado a Decoder, Comparer, Repeater o Intruder.
+
 Página **Decoder** → **JWT**. Decodifica header, payload y signature, y vuelve a componer el token con los cambios (sin firmarlo de nuevo).
 
 ## Cipher

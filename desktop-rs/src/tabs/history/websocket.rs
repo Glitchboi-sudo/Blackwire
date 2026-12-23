@@ -151,7 +151,7 @@ impl WsViewer {
                 let frame = self.frames.iter().find(|f| Some(f.id) == self.frame_id);
                 match frame {
                     Some(f) => {
-                        self.content.show_with(bot, &f.content, Kind::Body, |_, _| {});
+                        self.content.show_with(bot, &f.content, Kind::Body, |_| {});
                     }
                     None => {
                         bot.weak("Selecciona un frame para ver su contenido");

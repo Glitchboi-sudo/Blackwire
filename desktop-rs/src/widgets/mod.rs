@@ -4,6 +4,7 @@ pub mod body_view;
 pub mod code_editor;
 pub mod diff_view;
 pub mod schema_form;
+pub mod selection;
 pub mod split;
 pub mod status_badge;
 mod web_render;

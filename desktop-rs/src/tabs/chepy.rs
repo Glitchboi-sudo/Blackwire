@@ -306,7 +306,7 @@ impl ChepyTab {
         }
         match &self.output {
             Some(Ok(output)) => {
-                self.out_view.show_with(ui, output, Kind::Body, |_, _| {});
+                self.out_view.show_with(ui, output, Kind::Body, |_| {});
             }
             Some(Err(e)) => {
                 ui.colored_label(crate::theme::current().red, format!("Error: {e}"));
@@ -402,9 +402,17 @@ impl Tab for ChepyTab {
     }
 
     fn on_action(&mut self, action: &TabAction) {
-        if let TabAction::SendToCipher(text) = action {
-            self.input = text.clone();
-            self.sub = SubTab::Cipher;
+        match action {
+            TabAction::SendToCipher(text) => {
+                self.input = text.clone();
+                self.sub = SubTab::Cipher;
+            }
+            TabAction::SendToJwt(token) => {
+                self.jwt.token = token.clone();
+                self.jwt.decode();
+                self.sub = SubTab::Jwt;
+            }
+            _ => {}
         }
     }
 
@@ -701,7 +709,7 @@ fn json_ascii(value: &Value, pretty: bool) -> String {
 }
 
 /// (header, payload, firma) sin verificar nada.
-fn decode_jwt(token: &str) -> Option<(Value, Value, String)> {
+pub fn decode_jwt(token: &str) -> Option<(Value, Value, String)> {
     let [header, payload, signature] = token.split('.').collect::<Vec<_>>()[..] else {
         return None;
     };

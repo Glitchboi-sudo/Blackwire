@@ -152,6 +152,8 @@ impl BlackwireApp {
         let base = crate::api::base_url();
         let (bridge, sink) = Bridge::new(ctx.clone(), base);
         let (app_tx, app_rx) = std_mpsc::channel();
+        let actions = Arc::default();
+        crate::ctx::share_actions(ctx, Arc::clone(&actions));
         let mut app = Self {
             bridge,
             sink,
@@ -170,7 +172,7 @@ impl BlackwireApp {
             project_known: false,
             projects_dirty: Arc::default(),
             history_dirty: Arc::default(),
-            actions: Arc::default(),
+            actions: actions.clone(),
             app_tx,
             app_rx,
             proxy: ProxyControl::default(),
@@ -534,7 +536,7 @@ impl BlackwireApp {
             }
             TabAction::SendToRepeater { .. } => TabId::Repeater,
             TabAction::SendToIntruder { .. } => TabId::Intruder,
-            TabAction::SendToCipher(_) => TabId::Cipher,
+            TabAction::SendToCipher(_) | TabAction::SendToJwt(_) => TabId::Cipher,
             TabAction::SetCompareA { .. } | TabAction::SetCompareB { .. } => {
                 TabId::Compare
             }

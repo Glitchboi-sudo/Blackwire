@@ -40,6 +40,8 @@ pub enum TabAction {
         headers_raw: String,
         body: String,
     },
+    /// Token para el decodificador JWT (Decoder → JWT).
+    SendToJwt(String),
     /// Texto de entrada para el tab Cipher.
     SendToCipher(String),
     /// Item para el lado A/B del Compare (request y response raw).
@@ -106,5 +108,21 @@ impl AppCtx {
         if let Ok(mut queue) = self.actions.lock() {
             queue.push(action);
         }
+    }
+}
+
+type ActionQueue = Arc<Mutex<Vec<TabAction>>>;
+
+/// Publica la cola en egui para los widgets que no reciben [`AppCtx`].
+pub fn share_actions(egui_ctx: &egui::Context, queue: ActionQueue) {
+    egui_ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, queue));
+}
+
+/// Encola una acción desde cualquier widget.
+pub fn send_from_ui(ui: &egui::Ui, action: TabAction) {
+    let queue = ui.data(|d| d.get_temp::<ActionQueue>(egui::Id::NULL));
+    if let Some(Ok(mut queue)) = queue.as_ref().map(|q| q.lock()) {
+        queue.push(action);
+        ui.ctx().request_repaint();
     }
 }

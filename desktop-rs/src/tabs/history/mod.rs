@@ -855,7 +855,7 @@ impl HistoryTab {
         let default = Layout::default().request;
         split(ui, "request", Axis::Horizontal, frac, default, 160.0, |left, right| {
             left.strong("Request");
-            self.req_view.show_with(left, &d.request, Kind::Message, |ui, text| {
+            self.req_view.show_with(left, &d.request, Kind::Message, |ui| {
                 for (label, action) in [
                     ("Enviar a Repeater", SendAction::Repeater),
                     ("Enviar a Intruder", SendAction::Intruder),
@@ -867,13 +867,10 @@ impl HistoryTab {
                         ui.close();
                     }
                 }
-                decode_menu(ui, ctx, text);
             });
             right.strong("Response");
             self.resp_view.set_url(&d.data.url);
-            self.resp_view.show_with(right, &d.response, Kind::Message, |ui, text| {
-                decode_menu(ui, ctx, text);
-            });
+            self.resp_view.show_message(right, &d.response);
         });
         if let Some(action) = picked {
             self.start_action(ctx, id, action);
@@ -967,72 +964,6 @@ fn take<T>(slot: &mut Option<Receiver<T>>) -> Option<T> {
             None
         }
     }
-}
-
-/// Entradas "decodificar selección" de los visores: copian el resultado.
-fn decode_menu(ui: &mut egui::Ui, ctx: &AppCtx, text: &str) {
-    for (label, kind) in
-        [("URL-decode selección", "url"), ("Base64-decode selección", "b64")]
-    {
-        if ui.button(label).clicked() {
-            match decode(text.trim(), kind) {
-                Some(out) => {
-                    ui.ctx().copy_text(out);
-                    ctx.notify(format!("Decodificado ({kind}) y copiado"));
-                }
-                None => ctx.notify("No se pudo decodificar la selección"),
-            }
-            ui.close();
-        }
-    }
-}
-
-fn decode(text: &str, kind: &str) -> Option<String> {
-    if text.is_empty() {
-        return None;
-    }
-    let bytes = if kind == "url" {
-        percent_decode(text)
-    } else {
-        use base64::Engine as _;
-        use base64::engine::{GeneralPurpose, GeneralPurposeConfig};
-        let config = GeneralPurposeConfig::new()
-            .with_decode_allow_trailing_bits(true)
-            .with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent);
-        // Admite también el alfabeto URL-safe (JWT) y saltos de línea.
-        let clean: String = text
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .map(|c| match c {
-                '-' => '+',
-                '_' => '/',
-                c => c,
-            })
-            .collect();
-        GeneralPurpose::new(&base64::alphabet::STANDARD, config).decode(clean).ok()?
-    };
-    Some(String::from_utf8_lossy(&bytes).into_owned())
-}
-
-/// `%XX` → byte; lo que no sea un escape válido se deja igual (y `+` también).
-fn percent_decode(text: &str) -> Vec<u8> {
-    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
-    let src = text.as_bytes();
-    let mut out = Vec::with_capacity(src.len());
-    let mut i = 0;
-    while i < src.len() {
-        let pair = (src.get(i + 1).copied(), src.get(i + 2).copied());
-        if let (b'%', (Some(a), Some(b))) = (src[i], pair) {
-            if let (Some(a), Some(b)) = (hex(a), hex(b)) {
-                out.push(a * 16 + b);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(src[i]);
-        i += 1;
-    }
-    out
 }
 
 impl Tab for HistoryTab {
@@ -1172,16 +1103,6 @@ mod tests {
         assert_eq!(d.response, "HTTP 204");
         assert!(d.truncated());
         assert_eq!(d.trunc.response_body_size, 99);
-    }
-
-    #[test]
-    fn decodes_selection() {
-        assert_eq!(decode("a%20b%C3%B1+%zz", "url").unwrap(), "a bñ+%zz");
-        assert_eq!(decode("aG9sYQ", "b64").unwrap(), "hola");
-        assert_eq!(decode("aG9s\nYQ==", "b64").unwrap(), "hola");
-        assert_eq!(decode("eyJhIjoiPz8_In0", "b64").unwrap(), r#"{"a":"???"}"#);
-        assert!(decode("", "url").is_none());
-        assert!(decode("***", "b64").is_none());
     }
 
     #[test]
