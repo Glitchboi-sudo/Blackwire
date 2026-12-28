@@ -19,6 +19,7 @@ import sys
 import logging
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from utils.extension_config import effective_config  # noqa: E402
 from utils.headers import to_dict, to_pairs  # noqa: E402
 
 _alog = logging.getLogger("blackwire.addon")
@@ -299,6 +300,23 @@ class ExtensionBase:
         return
 
 
+def attach_meta(ext, meta: dict, filename: str) -> None:
+    """Asocia a la extensión sus metadatos: de ahí salen sus valores por defecto."""
+    name = meta.get("name")
+    if name and not getattr(ext, "name", ""):
+        ext.name = name
+    if name and ext.name != name:
+        _alog.warning(f"[blackwire][ext] {filename}: the class name '{ext.name}' is not "
+                      f"EXTENSION_META['name'] '{name}'; its settings will not apply")
+        return
+    ext._blackwire_meta = meta
+
+
+def extension_config(ext, stored: dict) -> dict:
+    meta = getattr(ext, "_blackwire_meta", {})
+    return effective_config(meta, stored.get(getattr(ext, "name", "")))
+
+
 def load_extensions() -> list:
     extensions = []
     if not EXTENSIONS_DIR.exists():
@@ -326,6 +344,7 @@ def load_extensions() -> list:
                 new_exts = [module.Extension()]
             for ext in new_exts:
                 if ext:
+                    attach_meta(ext, getattr(module, "EXTENSION_META", {}), path.name)
                     extensions.append(ext)
                     vlog(f"Loaded extension: {getattr(ext, 'name', path.stem)}")
         except Exception as e:
@@ -345,7 +364,7 @@ class BlackwireAddon:
             try:
                 _on_load = getattr(ext, "on_load", None)
                 if _on_load:
-                    _on_load(ext_cfg.get(getattr(ext, "name", ""), {}), self.config)
+                    _on_load(extension_config(ext, ext_cfg), self.config)
             except Exception as e:
                 _alog.warning(f"[blackwire][ext] on_load failed ({getattr(ext, 'name', 'unknown')}): {e}")
 
@@ -358,8 +377,8 @@ class BlackwireAddon:
         ext_cfg = self.config.get("extensions", {})
         for ext in self.extensions:
             ext_name = getattr(ext, "name", "")
-            cfg = ext_cfg.get(ext_name, {})
-            if cfg.get("enabled", True) is False:
+            cfg = extension_config(ext, ext_cfg)
+            if not cfg["enabled"]:
                 continue
             fn = getattr(ext, hook, None)
             if not fn:

@@ -14,6 +14,8 @@ autenticación.
 - **Intruder**: *match* y *extract* por regex, y aviso de respuestas anómalas.
 - **Repeater**: modo *HTTP crudo*, que envía el texto byte a byte.
 - **Collections**: importa OpenAPI, Swagger, Postman y esquemas GraphQL.
+- **Extensions**: *Nueva extensión…* crea una plantilla que ya funciona, y la página
+  muestra las opciones sin activar, los errores de carga y si falta reiniciar el proxy.
 - **MCP**: 16 herramientas nuevas para todo lo anterior.
 
 ## Seguridad
@@ -34,6 +36,8 @@ autenticación.
 - Las reglas de Session se aplican, y su valor se usa como `{{variable}}` en Repeater,
   Intruder, Collections y Macros.
 - Se capturan los POST y PUT a URLs como `/avatar.svg`.
+- Las extensiones reciben los valores por defecto que muestra el formulario, y una sin
+  configurar ya no se ejecuta si la app la muestra inactiva.
 - Las cabeceras repetidas (`Set-Cookie`) se conservan por separado.
 - Rutas como `/a/../b` se envían como están escritas.
 - Un body con `{{variables}}` sale con el `Content-Length` correcto.

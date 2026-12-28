@@ -377,91 +377,86 @@ El menú **Presets**, junto al filtro, ofrece presets predefinidos (errores, sol
 
 const EXTENSIONS_MD: &str = r#"# Extensiones
 
-Las extensiones son plugins en Python que manipulan el tráfico HTTP, y se configuran con formularios. Cada extensión tiene **acceso completo a `mitmproxy.http.HTTPFlow`**: puede leer y reescribir cualquier parte de una request o response.
+Una extensión es un archivo Python que lee o modifica lo que pasa por el proxy. Actívalas y ajusta sus opciones en la página **Extensions**: se guardan solas y se aplican al siguiente request.
 
-Las extensiones viven en `backend/extensions/`. Habilítalas y configúralas desde la página **Extensions**.
+## Incluidas
 
-> **Tras crear o modificar una extensión hay que reiniciar el backend** (`make restart`). El descubrimiento ocurre al arrancar; no hay hot-reload.
+- **Headers Injector**: añade cabeceras a todos los requests.
+- **Match & Replace**: sustituye texto o regex en URL, cabeceras y body. También tiene su propia página.
+- **Rate Limiter**: espera entre requests.
+- **Webhook.site**: recibe peticiones externas en una URL pública.
 
-## Interfaz
+## Crear una
 
-La app genera el formulario de cada extensión a partir de `ui_schema` (tipo **schema-driven**). Los tipos antiguos *Dynamic JSX* y *Custom React* se retiraron junto con la UI web.
-
-## Ciclo de vida
-
-Cada flujo pasa por hooks opcionales (implementa solo los que necesites):
-
-```
-on_load()  ->  on_request()  ->  [proxy reenvía]  ->  on_response()
-```
-
-También existe `on_websocket_message`. Todos reciben `cfg` (config de esta extensión) y `full_config` (config del proyecto).
-
-## Esqueleto mínimo (Schema-Driven)
-
-La UI se genera sola a partir de `ui_schema`:
+1. **Extensions → Nueva extensión…** crea un archivo de ejemplo que ya funciona. Va en `~/Blackwire/extensions/` con la app instalada, o en `backend/extensions/` desde el código.
+2. Edítalo con tu editor.
+3. **Detén e inicia el proxy**: carga el código al arrancar. La tarjeta avisa si falta hacerlo.
+4. Pulsa **Activar**.
 
 ```python
-# Custom Header Injector - inyecta un header en cada request
-
-EXTENSION_META = {
-    "name": "custom_header",
-    "title": "Custom Header",
-    "description": "Inyecta un header personalizado",
-    "ui_schema": {
-        "type": "schema-driven",
-        "fields": [
-            {"name": "header_name", "label": "Header Name",
-             "type": "text", "default": "X-Custom-Header"},
-            {"name": "header_value", "label": "Header Value",
-             "type": "text", "default": ""},
-        ],
-    },
-    "default_config": {
-        "enabled": False,
-        "header_name": "X-Custom-Header",
-        "header_value": "",
-    },
-}
+"""Marca el tráfico de un host con una cabecera."""
 
 from mitmproxy import http
 
+EXTENSION_META = {
+    "name": "mark_traffic",  # igual que `name` en la clase
+    "title": "Mark Traffic",
+    "description": "Añade una cabecera a los requests de un host.",
+    "ui_schema": {
+        "type": "schema-driven",
+        "fields": [
+            {"name": "host", "label": "Host", "type": "text", "default": "",
+             "help": "Vacío = todos los hosts"},
+            {"name": "value", "label": "Valor", "type": "text", "default": "pentest"},
+        ],
+    },
+}
 
-class CustomHeaderExtension:
-    name = "custom_header"
 
-    def on_request(self, flow: http.HTTPFlow, cfg: dict, full_config: dict):
-        if not cfg.get("enabled"):
-            return
-        value = cfg.get("header_value")
-        if value:
-            flow.request.headers[cfg["header_name"]] = value
+class MarkTraffic:
+    name = "mark_traffic"
+
+    def on_request(self, flow: http.HTTPFlow, cfg: dict, full_config: dict) -> None:
+        if cfg["host"] in flow.request.pretty_host:
+            flow.request.headers["X-Tester"] = cfg["value"]
 
 
-def register():
-    return CustomHeaderExtension()
+def register() -> MarkTraffic:
+    return MarkTraffic()
 ```
 
-Después: `make restart` → página **Extensions** → actívala → configura los campos.
+## Hooks
 
-## Objeto Flow (referencia rápida)
+Implementa solo los que necesites. Reciben `flow` (`mitmproxy.http.HTTPFlow`), `cfg` (opciones de esta extensión, con sus valores por defecto) y `full_config` (scope, intercept y todas las extensiones).
+
+| Hook | Cuándo |
+|------|--------|
+| `on_load(cfg, full_config)` | Al arrancar el proxy, también si está inactiva |
+| `on_request(flow, cfg, full_config)` | Antes de Intercept y de enviar el request |
+| `on_response(flow, cfg, full_config)` | Al recibir la respuesta |
+| `on_websocket_message(flow, cfg, full_config)` | Con cada mensaje WebSocket |
+
+## Campos de ui_schema
+
+Tipos: `text`, `password`, `textarea`, `number` (`min`, `max`), `checkbox` y `select` (`options`). Todos admiten `label`, `default` y `help`; los de texto, `placeholder`.
+
+## Objeto Flow
 
 ```python
 flow.request.method / url / pretty_host / port / path
 flow.request.headers        # dict-like
 flow.request.content        # bytes;  flow.request.text -> str
 flow.response.status_code / headers / content / text
-
-# Modificar
-flow.request.url = "https://newdomain.com/path"
-flow.request.headers["X-Custom"] = "value"
-flow.request.content = b'{"modified": true}'
 ```
 
-## Reglas importantes
+## Ten en cuenta
 
-- El nombre debe coincidir en `EXTENSION_META["name"]` y en el atributo `name` de la clase.
-- Si tu extensión importa una librería de terceros, **añádela a `requirements.txt`** o fallará silenciosamente en otros entornos.
+- El nombre debe ser igual en `EXTENSION_META["name"]` y en la clase.
+- Solo ven el tráfico del proxy: ni Repeater, Intruder y demás herramientas, ni los GET a archivos estáticos.
+- No bloquees (`time.sleep`, peticiones de red): detienes todo el proxy.
+- Un error no corta el tráfico: se muestra en **Proxy → Console**.
+- La app instalada solo trae la biblioteca estándar, mitmproxy y las dependencias del backend.
+- Es código con acceso a todo tu tráfico: instala solo extensiones que hayas leído.
 "#;
 
 const TROUBLESHOOTING_MD: &str = r#"# Solución de problemas
@@ -494,12 +489,11 @@ kill <PID>
 2. La pantalla de inicio muestra el error y la ruta del log; pulsa **Reintentar**.
 3. Si el backend escucha en otra dirección, arranca la app con `BLACKWIRE_BASE_URL=http://host:puerto`.
 
-## Una extensión no aparece
+## Una extensión no aparece o no hace nada
 
-- El archivo `.py` existe en `backend/extensions/`.
-- `EXTENSION_META` tiene al menos `name`, `title`, `description` y `default_config`.
-- Existe la función `register()` que retorna la instancia de la clase.
-- **Reinicia el backend** (`make restart`) y revisa la salida en busca de errores.
+- **No aparece**: el archivo `.py` debe estar en la carpeta de extensiones (botón *Abrir carpeta*) y no empezar por `_`. Pulsa **Recargar**.
+- **«No se puede cargar»**: la tarjeta muestra el error; suele ser de sintaxis o falta `register()`.
+- **No hace nada**: comprueba que está *Activa*, que reiniciaste el proxy tras cambiar el código y que el nombre coincide en `EXTENSION_META` y en la clase. Los errores salen en **Proxy → Console**.
 
 ## Base de datos bloqueada o corrupta
 

@@ -22,6 +22,7 @@ cargo run -- --mcp             # servidor MCP por stdio
 | `BLACKWIRE_CONFIG_DIR` | Carpeta de ajustes |
 | `BLACKWIRE_TOKEN` | Token de la API; por defecto, el de `api-token` en la carpeta de ajustes |
 | `BLACKWIRE_API_BIND` | Interfaz donde Docker publica la API (por defecto `127.0.0.1`) |
+| `BLACKWIRE_EXTENSIONS_DIR` | Carpeta de extensiones, si la app no la encuentra (backend remoto) |
 | `BLACKWIRE_START_TAB` | Página inicial (`history`, `repeater`, `sensitive`…) |
 
 **Cuidado:** el backend se apaga solo 15 s después de irse su último cliente.

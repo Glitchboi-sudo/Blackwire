@@ -1,6 +1,6 @@
 # Blackwire — comandos de desarrollo del BACKEND.
 # La UI web fue retirada (EOL); la interfaz es la app de escritorio nativa
-# (ver desktop/README.md: `python desktop/run.py`). Este Makefile gestiona el
+# en Rust (ver desktop-rs/STATE.md). Este Makefile gestiona el
 # backend (FastAPI + mitmproxy). Requisitos: python3.
 # Uso: `make <objetivo>`. `make help` lista todo.
 
@@ -9,6 +9,8 @@ PY        := $(VENV)/bin/python
 PIP       := $(VENV)/bin/pip
 HOST      ?= 127.0.0.1
 PORT      ?= 5000
+# El addon del proxy envía las capturas a este backend.
+export BLACKWIRE_INTERNAL_URL ?= http://127.0.0.1:$(PORT)
 MITM_CERT := $(HOME)/.mitmproxy/mitmproxy-ca-cert.pem
 
 .DEFAULT_GOAL := help
@@ -45,9 +47,9 @@ stop:  ## Detiene el backend
 
 restart: stop start  ## Reinicia el backend
 
-run: install start  ## Instala y arranca el backend; luego lanza la app de escritorio
+run: install start  ## Instala y arranca el backend, e indica cómo lanzar la app
 	@sleep 2
-	@echo "Backend listo. Lanza la app de escritorio con: python desktop/run.py"
+	@echo "Backend listo. Lanza la app de escritorio con: cargo run --release --manifest-path desktop-rs/Cargo.toml"
 
 verify: venv  ## Verifica que las dependencias del backend están disponibles
 	@$(PY) -c "import fastapi, mitmproxy, aiosqlite, httpx; print('dependencias OK')"

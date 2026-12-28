@@ -16,6 +16,7 @@ app de escritorio nativa genera su UI desde `ui_schema` / la config plana.
 
 import importlib.util
 import logging
+from pathlib import Path
 from typing import List
 
 from fastapi import HTTPException
@@ -38,7 +39,15 @@ async def save_extension_config(project: str, name: str, config: dict):
     await update_proxy_config()
 
 
+def _needs_restart(path: Path) -> bool:
+    """El proxy en marcha cargó las extensiones antes de este cambio."""
+    process = state.proxy_process
+    running = process is not None and process.poll() is None
+    return running and path.stat().st_mtime > state.proxy_started_at
+
+
 def load_extension_metadata() -> List[dict]:
+    """Lee `EXTENSION_META` de cada archivo. Lo que impide cargarlo va en `error`."""
     meta_list: List[dict] = []
     if not EXTENSIONS_DIR.exists():
         return meta_list
@@ -52,7 +61,10 @@ def load_extension_metadata() -> List[dict]:
             "tabs": [],
             "ui_schema": None,
             "default_config": {"enabled": False},
-            "custom_ui_file": None
+            "custom_ui_file": None,
+            "file": path.name,
+            "error": None,
+            "needs_restart": _needs_restart(path),
         }
         try:
             spec = importlib.util.spec_from_file_location(f"blackwire_ext_meta_{path.stem}", path)
@@ -64,8 +76,11 @@ def load_extension_metadata() -> List[dict]:
                 elif hasattr(module, "Extension"):
                     ext = module.Extension()
                     meta["name"] = getattr(ext, "name", meta["name"])
+                if not hasattr(module, "register") and not hasattr(module, "Extension"):
+                    meta["error"] = "register() is missing"
         except Exception as e:
             logger.warning("Failed to load extension metadata from %s: %s", path.name, e)
+            meta["error"] = f"{type(e).__name__}: {e}"
 
         meta_list.append(meta)
     return meta_list

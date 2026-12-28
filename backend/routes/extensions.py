@@ -11,7 +11,9 @@ import logging
 
 from fastapi import APIRouter, Body, HTTPException
 
+from config import EXTENSIONS_DIR
 from services import state
+from utils.extension_config import effective_config
 from utils.extensions_loader import load_extension_metadata, save_extension_config
 
 router = APIRouter()
@@ -26,10 +28,11 @@ async def get_extensions():
         raise HTTPException(status_code=400, detail="Select a project first")
     meta_list = load_extension_metadata()
     for meta in meta_list:
-        cfg = state.extensions_config.get(meta.get("name", ""), {})
+        stored = state.extensions_config.get(meta.get("name", ""))
+        cfg = effective_config(meta, stored)
         meta["config"] = cfg
         meta["enabled"] = cfg.get("enabled", False)
-    return {"extensions": meta_list}
+    return {"extensions": meta_list, "folder": str(EXTENSIONS_DIR)}
 
 
 @router.put("/api/extensions/{name}")

@@ -57,8 +57,8 @@ cargo run --release --manifest-path desktop-rs/Cargo.toml
 
 ### Versión Desktop (Producción)
 
-**Aplicación standalone con aislamiento Docker completo.** El empaquetado vive en
-[`Releases`](https://github.com/Glitchboi-sudo/Blackwire/releases) 
+**Aplicación standalone con aislamiento Docker completo.** Descárgala de
+[Releases](https://github.com/Glitchboi-sudo/Blackwire/releases). Requiere Docker.
 
 **Características:**
 -  Aplicación de escritorio nativa (Rust/egui, un solo binario)
@@ -68,64 +68,72 @@ cargo run --release --manifest-path desktop-rs/Cargo.toml
 
 ---
 
-##  Crea tu Primera Extensión (5 minutos)
+## Extensiones
 
-El sistema de extensiones hace que crear plugins sea **increíblemente simple**. Solo necesitas un archivo Python:
+Una extensión es un archivo Python que lee o modifica lo que pasa por el proxy: añadir
+cabeceras, reescribir respuestas, marcar tráfico… Blackwire ya incluye **Headers
+Injector**, **Match & Replace**, **Rate Limiter** y **Webhook.site**; se activan y
+configuran en la página **Extensions**.
+
+### Crea la tuya
+
+1. **Extensions → Nueva extensión…** crea un archivo de ejemplo que ya funciona. También
+   puedes crearlo a mano en la carpeta de extensiones:
+
+   | Instalación | Carpeta |
+   |---|---|
+   | App instalada | `~/Blackwire/extensions/` |
+   | Desde el código | `backend/extensions/` |
+
+2. Edítalo:
 
 ```python
-# backend/extensions/custom_header.py
-"""Custom Header Injector - Inyecta headers personalizados"""
-
-EXTENSION_META = {
-    "name": "custom_header",
-    "title": "Custom Header",
-    "description": "Inyecta un header personalizado en todas las requests",
-
-    # UI auto-generada desde schema
-    "ui_schema": {
-        "type": "schema-driven",
-        "fields": [
-            {
-                "name": "header_name",
-                "label": "Header Name",
-                "type": "text",
-                "default": "X-Custom-Header",
-                "help": "Nombre del header a inyectar"
-            },
-            {
-                "name": "header_value",
-                "label": "Header Value",
-                "type": "text",
-                "placeholder": "valor..."
-            }
-        ]
-    },
-
-    "default_config": {
-        "enabled": False,
-        "header_name": "X-Custom-Header",
-        "header_value": ""
-    }
-}
+"""Marca el tráfico de un host con una cabecera."""
 
 from mitmproxy import http
 
-class CustomHeaderExtension:
-    name = "custom_header"
+EXTENSION_META = {
+    "name": "mark_traffic",  # igual que `name` en la clase
+    "title": "Mark Traffic",
+    "description": "Añade una cabecera a los requests de un host.",
+    "ui_schema": {
+        "type": "schema-driven",
+        "fields": [
+            {"name": "host", "label": "Host", "type": "text", "default": "",
+             "help": "Vacío = todos los hosts"},
+            {"name": "value", "label": "Valor", "type": "text", "default": "pentest"},
+        ],
+    },
+}
 
-    def on_request(self, flow: http.HTTPFlow, cfg: dict, full_config: dict):
-        if cfg.get("enabled") and cfg.get("header_value"):
-            flow.request.headers[cfg["header_name"]] = cfg["header_value"]
 
-def register():
-    return CustomHeaderExtension()
+class MarkTraffic:
+    name = "mark_traffic"
+
+    def on_request(self, flow: http.HTTPFlow, cfg: dict, full_config: dict) -> None:
+        if cfg["host"] in flow.request.pretty_host:
+            flow.request.headers["X-Tester"] = cfg["value"]
+
+
+def register() -> MarkTraffic:
+    return MarkTraffic()
 ```
 
-**¡Y listo!** Reinicia el servidor (`make restart`) y tu extensión aparece automáticamente en la pestaña Extensions con su formulario configurado.
+3. **Detén e inicia el proxy** (barra de estado): carga el código al arrancar.
+4. Pulsa **Activar** en la página Extensions. Las opciones salen de `ui_schema`, se
+   guardan solas y se aplican al siguiente request, sin reiniciar.
 
-**Extensiones Schema-Driven** → Formularios auto-generados desde `EXTENSION_META["ui_schema"]`, renderizados por la app de escritorio (ejemplo: [rate_limiter.py](backend/extensions/rate_limiter.py)). Los tipos legacy `Dynamic JSX` / `Custom React` fueron retirados junto con la UI web (v2.0.0).
+Si algo falla al cargar, la tarjeta muestra el motivo; los errores de ejecución salen en
+**Proxy → Console** y el tráfico sigue su curso.
 
-**Documentación completa**: [Sistema de Extensiones Wiki](https://github.com/Glitchboi-sudo/Blackwire/wiki/07-Sistema-de-Extensiones)
+- **Alcance**: solo el tráfico del proxy. No pasan por las extensiones los envíos de
+  Repeater, Intruder y demás herramientas, ni los GET a archivos estáticos.
+- **No bloquees** dentro de una extensión (`time.sleep`, peticiones de red): detienes todo
+  el proxy.
+- **Es código con acceso a todo tu tráfico**: instala solo extensiones que hayas leído.
+
+Campos, hooks y más ejemplos en la
+[wiki](https://github.com/Glitchboi-sudo/Blackwire/wiki/07-Sistema-de-Extensiones).
 
 ---
 
@@ -153,9 +161,7 @@ def register():
 - **WebSocket Viewer** - Captura y reenvío de frames WS
 
 ### Extensibilidad
-- **Sistema de Plugins** - Crea extensiones en Python puro
-- **UI Schema-Driven** - Formularios auto-generados desde metadata, renderizados en la app nativa
-- **Auto-Discovery** - Las extensiones se descubren y configuran automáticamente
+- **Extensiones** - Plugins en Python con formulario generado desde `ui_schema`
 - **Servidor MCP** - Expón BlackWire a agentes de IA (`blackwire-desktop --mcp`)
 
 ### Integración

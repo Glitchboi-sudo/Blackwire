@@ -351,12 +351,20 @@ pub struct ExtensionMeta {
     #[serde(default)]
     pub config: serde_json::Value,
     pub custom_ui_file: Option<String>,
+    /// Motivo por el que el archivo no se puede cargar.
+    pub error: Option<String>,
+    /// Cambió después de arrancar el proxy, que sigue con la versión anterior.
+    #[serde(default)]
+    pub needs_restart: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct ExtensionsResponse {
     #[serde(default)]
     pub extensions: Vec<ExtensionMeta>,
+    /// Carpeta de extensiones, vista desde el backend.
+    #[serde(default)]
+    pub folder: String,
 }
 
 // --- Git ---

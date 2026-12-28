@@ -6,13 +6,14 @@
 //! eso aquí solo se anotan las claves tocadas y al guardar se aplican sobre la
 //! config vigente, de un guardado en un guardado por extensión.
 
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
 use crate::api::{ApiClient, ApiError, path_segment};
-use crate::ctx::AppCtx;
+use crate::ctx::{AppCtx, TabAction};
 use crate::models::{ExtensionMeta, ExtensionsResponse};
 use crate::widgets;
 
@@ -21,6 +22,9 @@ use super::webhook_site::{WebhookSiteTab, take};
 
 const DEBOUNCE: Duration = Duration::from_millis(400);
 const WEBHOOK_HEIGHT: f32 = 480.0;
+const TEMPLATE: &str = include_str!("extension_template.py");
+const GUIDE_URL: &str =
+    "https://github.com/Glitchboi-sudo/Blackwire/wiki/07-Sistema-de-Extensiones";
 
 type Patch = Map<String, Value>;
 type Rx<T> = Receiver<Result<T, String>>;
@@ -44,6 +48,49 @@ fn merged(config: &Value, patch: &Patch) -> Value {
     let mut config = config.as_object().cloned().unwrap_or_default();
     config.extend(patch.clone());
     Value::Object(config)
+}
+
+/// Nombre de extensión para un archivo: el backend ignora los que empiezan por `_`.
+fn extension_name(stem: &str) -> String {
+    let valid = |c: char| if c.is_ascii_alphanumeric() { c } else { '_' };
+    let name: String = stem.to_ascii_lowercase().chars().map(valid).collect();
+    match name.trim_matches('_') {
+        "" => "my_extension".into(),
+        name => name.into(),
+    }
+}
+
+/// Plantilla con el nombre de la extensión nueva.
+fn template(name: &str) -> String {
+    let title: Vec<String> = name
+        .split('_')
+        .filter(|w| !w.is_empty())
+        .map(|w| w[..1].to_ascii_uppercase() + &w[1..])
+        .collect();
+    TEMPLATE.replace("my_extension", name).replace("My Extension", &title.join(" "))
+}
+
+/// Pregunta dónde guardar la extensión nueva y la crea; `None` si se cancela.
+fn create_extension(folder: Option<&Path>) -> Option<Result<PathBuf, String>> {
+    let mut dialog = rfd::FileDialog::new()
+        .set_title("Nueva extensión")
+        .add_filter("Python", &["py"])
+        .set_file_name("my_extension.py");
+    if let Some(folder) = folder {
+        dialog = dialog.set_directory(folder);
+    }
+    let chosen = dialog.save_file()?;
+    let name = extension_name(&chosen.file_stem()?.to_string_lossy());
+    Some(write_extension(&chosen.with_file_name(format!("{name}.py")), &name))
+}
+
+fn write_extension(path: &Path, name: &str) -> Result<PathBuf, String> {
+    use std::io::Write as _;
+    // El nombre final puede no ser el que confirmó el diálogo: nunca se pisa nada.
+    let file = std::fs::OpenOptions::new().write(true).create_new(true).open(path);
+    file.and_then(|mut f| f.write_all(template(name).as_bytes()))
+        .map(|()| path.to_path_buf())
+        .map_err(|e| format!("No se pudo crear {}: {e}", path.display()))
 }
 
 struct Extension {
@@ -142,9 +189,14 @@ impl Extension {
                 ui.label(egui::RichText::new(description).weak().small());
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let on = self.meta.enabled;
-                let label = if on { "Habilitada" } else { "Deshabilitada" };
-                toggled = ui.add(egui::Button::selectable(on, label)).clicked();
+                let theme = crate::theme::current();
+                let (action, state, color) = if self.meta.enabled {
+                    ("Desactivar", "Activa", theme.green)
+                } else {
+                    ("Activar", "Inactiva", theme.txt3)
+                };
+                toggled = ui.button(action).clicked();
+                ui.colored_label(color, state);
                 if self.saving.is_some() {
                     ui.weak("Guardando…");
                 }
@@ -152,6 +204,15 @@ impl Extension {
         });
         if toggled {
             self.set("enabled", json!(!self.meta.enabled));
+        }
+        let theme = crate::theme::current();
+        if let Some(error) = &self.meta.error {
+            ui.colored_label(theme.red, format!("No se puede cargar: {error}"));
+        } else if self.meta.needs_restart {
+            ui.colored_label(
+                theme.orange,
+                "El archivo cambió: detén e inicia el proxy para usar esta versión.",
+            );
         }
         if let Some(error) = self.error.clone() {
             ui.horizontal_wrapped(|ui| {
@@ -182,7 +243,7 @@ impl Extension {
                 ui.weak(if self.meta.custom_ui_file.is_some() {
                     "Esta extensión usa una interfaz web que la app nativa no incluye."
                 } else {
-                    "Sin configuración."
+                    "Sin opciones que configurar."
                 });
                 return;
             }
@@ -382,6 +443,10 @@ pub struct ExtensionsTab {
     project: Option<String>,
     webhook: WebhookSiteTab,
     last_frame: u64,
+    /// Carpeta de extensiones en este equipo, si se conoce.
+    folder: Option<PathBuf>,
+    /// `(mensaje, es_error)`.
+    notice: Option<(String, bool)>,
 }
 
 impl ExtensionsTab {
@@ -394,6 +459,8 @@ impl ExtensionsTab {
             project: None,
             webhook: WebhookSiteTab::new(),
             last_frame: 0,
+            folder: None,
+            notice: None,
         }
     }
 
@@ -434,17 +501,65 @@ impl ExtensionsTab {
         *self = Self { webhook, project: ctx.current_project.clone(), ..Self::new() };
     }
 
+    fn actions_ui(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
+        ui.horizontal_wrapped(|ui| {
+            let create = ui
+                .button("Nueva extensión…")
+                .on_hover_text("Crea un archivo de ejemplo que ya funciona, para editarlo");
+            if create.clicked() {
+                match create_extension(self.folder.as_deref()) {
+                    Some(Ok(path)) => {
+                        self.notice = Some((self.created(&path), false));
+                        self.load(ctx);
+                    }
+                    Some(Err(e)) => self.notice = Some((e, true)),
+                    None => {}
+                }
+            }
+            if let Some(folder) = &self.folder {
+                let open = ui.button("Abrir carpeta");
+                if open.on_hover_text(folder.display().to_string()).clicked() {
+                    if let Err(e) = crate::runtime::open_folder(folder) {
+                        self.notice =
+                            Some((format!("No se pudo abrir la carpeta: {e}"), true));
+                    }
+                }
+            }
+            if ui.button("Guía").on_hover_text(GUIDE_URL).clicked() {
+                ctx.send_action(TabAction::OpenUrl(GUIDE_URL.into()));
+            }
+        });
+        if let Some((text, error)) = &self.notice {
+            let theme = crate::theme::current();
+            ui.colored_label(if *error { theme.red } else { theme.green }, text);
+        }
+    }
+
+    fn created(&self, path: &Path) -> String {
+        let shown = path.display();
+        match &self.folder {
+            Some(folder) if path.parent() == Some(folder) => format!(
+                "Creada {shown}. Edítala, inicia (o reinicia) el proxy y actívala aquí."
+            ),
+            _ => format!(
+                "Creada {shown}. Para que aparezca, el archivo debe estar en la carpeta de \
+                 extensiones del backend."
+            ),
+        }
+    }
+
     fn cards(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
         for ext in &mut self.list {
             ui.push_id(ext.meta.name.clone(), |ui| {
                 egui::Frame::group(ui.style()).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ext.header_ui(ui);
-                    if !ext.meta.enabled {
+                    let webhook = ext.meta.name == "webhook_site";
+                    if webhook && !ext.meta.enabled {
                         return;
                     }
                     ui.separator();
-                    if ext.meta.name == "webhook_site" {
+                    if webhook {
                         let size = egui::vec2(ui.available_width(), WEBHOOK_HEIGHT);
                         let layout = egui::Layout::top_down(egui::Align::Min);
                         ui.allocate_ui_with_layout(size, layout, |ui| {
@@ -470,6 +585,7 @@ impl Tab for ExtensionsTab {
             Some(Ok(r)) => {
                 self.loaded = true;
                 self.error = None;
+                self.folder = crate::runtime::extensions_dir(&r.folder);
                 self.on_list(r.extensions);
             }
             Some(Err(e)) => self.error = Some(e),
@@ -495,7 +611,12 @@ impl Tab for ExtensionsTab {
                 self.load(ctx);
             }
         });
-        ui.weak("Administra y configura las extensiones que modifican el tráfico.");
+        ui.label(
+            "Programas en Python que leen o modifican lo que pasa por el proxy. Actívalas \
+             y ajusta sus opciones: se guardan solas y se aplican al siguiente request. No \
+             afectan a lo que envían Repeater, Intruder y las demás herramientas.",
+        );
+        self.actions_ui(ui, ctx);
         if let Some(e) = &self.error {
             ui.colored_label(crate::theme::current().red, e);
         }
@@ -523,6 +644,55 @@ mod tests {
         let name = "webhook_site".to_string();
         let enabled = config["enabled"] == true;
         ExtensionMeta { name, enabled, config, ..Default::default() }
+    }
+
+    #[test]
+    fn new_extension_takes_its_name_from_the_file() {
+        for (stem, name) in [
+            ("Mi Filtro-2", "mi_filtro_2"),
+            ("_oculta", "oculta"),
+            ("ñ", "my_extension"),
+            ("ok", "ok"),
+        ] {
+            assert_eq!(extension_name(stem), name);
+        }
+        let code = template("mi_filtro");
+        assert_eq!(code.matches("\"mi_filtro\"").count(), 2, "META y clase");
+        assert!(code.contains("\"title\": \"Mi Filtro\""));
+        assert!(!code.contains("my_extension"));
+    }
+
+    #[test]
+    fn creating_never_overwrites() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.py");
+        write_extension(&path, "a").unwrap();
+        std::fs::write(&path, "mía").unwrap();
+        assert!(write_extension(&path, "a").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "mía");
+    }
+
+    /// La configuración se ve antes de activar, y los problemas también.
+    #[test]
+    fn inactive_cards_show_their_settings_and_problems() {
+        let schema = json!({"fields": [{"name": "a", "label": "Espera", "type": "text"}]});
+        let off = ExtensionMeta {
+            name: "a".into(),
+            ui_schema: Some(schema),
+            needs_restart: true,
+            ..Default::default()
+        };
+        let broken = ExtensionMeta {
+            name: "b".into(),
+            error: Some("SyntaxError".into()),
+            ..Default::default()
+        };
+        let mut tab = ExtensionsTab::new();
+        tab.on_list(vec![off, broken]);
+        let text = render(&mut tab);
+        for expected in ["Inactiva", "Activar", "Espera", "inicia el proxy", "SyntaxError"] {
+            assert!(text.contains(expected), "{expected}:\n{text}");
+        }
     }
 
     /// Regresión: alternar la extensión devolvía el token y la clave antiguos.

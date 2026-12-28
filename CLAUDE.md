@@ -32,7 +32,7 @@ Three constraints that will otherwise waste your time:
 Backend development commands live in the `Makefile` (run `make help` for the full list):
 - **Setup:** `make install` — venv + dependencies + mitmproxy certificate
 - **Start (background):** `make start` · **Foreground:** `make serve`
-- **Stop:** `make stop` · **Restart:** `make restart` (required after any backend or extension change)
+- **Stop:** `make stop` · **Restart:** `make restart` (required after any backend change; an extension only needs the proxy stopped and started)
 - **Verify environment:** `make verify`
 - **Clean (venv, caches, build):** `make clean`
 

@@ -27,6 +27,7 @@ connections: List[WebSocket] = []
 
 # --- Proceso mitmproxy ---
 proxy_process: Optional[subprocess.Popen] = None
+proxy_started_at: float = 0.0
 
 # --- Interceptación (requests/responses en espera + flags) ---
 intercepted_requests: Dict[str, dict] = {}

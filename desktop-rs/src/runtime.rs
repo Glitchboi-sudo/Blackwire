@@ -228,6 +228,41 @@ fn terminate(mut child: Child) {
 // Modo host
 // --------------------------------------------------------------------------
 
+/// Carpeta de extensiones en este equipo. `reported` es la del backend, que en
+/// Docker es una ruta del contenedor.
+pub fn extensions_dir(reported: &str) -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("BLACKWIRE_EXTENSIONS_DIR") {
+        return Some(PathBuf::from(dir));
+    }
+    let local = Path::new(reported);
+    if local.is_absolute() && local.is_dir() {
+        return Some(local.to_path_buf());
+    }
+    // La que monta `docker_start`; con otra URL el backend no es el nuestro.
+    let ours = crate::api::base_url() == crate::api::DEFAULT_BASE_URL;
+    let mounted = home().join("Blackwire").join("extensions");
+    (ours && mounted.is_dir()).then_some(mounted)
+}
+
+/// Abre una carpeta en el explorador de archivos.
+pub fn open_folder(dir: &Path) -> std::io::Result<()> {
+    let program = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut child = Command::new(program)
+        .arg(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
 fn home() -> PathBuf {
     directories::BaseDirs::new()
         .map(|d| d.home_dir().to_path_buf())
