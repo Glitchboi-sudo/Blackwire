@@ -133,7 +133,8 @@ def register():
 
 ### Core
 - **Proxy Interceptor** - Captura y modifica HTTP/HTTPS en tiempo real
-- **Repeater** - Reenvía y modifica requests con historial de navegación
+- **Repeater** - Reenvía y modifica requests con historial, o envía HTTP crudo byte a byte
+- **Intruder** - Fuzzing con grep match/extract y detección de respuestas anómalas
 - **HTTPQL** - Filtrado avanzado con lenguaje de consulta tipo SQL
 - **Scope & Filters** - Reglas include/exclude con regex
 
@@ -144,9 +145,11 @@ def register():
 - **JWT Analyzer** - Decodifica JWTs con doc de ataques comunes
 
 ### Herramientas
+- **Authorization** - Repite requests como otros usuarios y sin sesión para hallar IDOR/BOLA
+- **Findings** - Hallazgos con severidad y evidencia, exportables a Markdown y JSON
 - **Cipher** - 100+ operaciones encadenables (Base64, hashing, crypto, etc.)
-- **Collections** - Workflows automatizados con variables JSONPath
-- **Session Rules** - Extracción de tokens con regex
+- **Collections** - Workflows con variables JSONPath; importa OpenAPI, Postman y GraphQL
+- **Session** - Extracción de tokens con regex y login automático al caducar la sesión
 - **WebSocket Viewer** - Captura y reenvío de frames WS
 
 ### Extensibilidad
@@ -160,6 +163,30 @@ def register():
 - **Git Integration** - Control de versiones integrado
 - **17 Temas** - GitHub Dark, Dracula, Nord, Tokyo Night, Gruvbox, Solarized, etc. (conmutables en caliente + densidad)
 - **100% Portable** - Sin rutas hardcoded, funciona desde cualquier directorio
+
+### Formato de los hallazgos
+
+El export JSON no depende de ninguna plantilla, para que cualquier generador de reportes
+pueda leerlo:
+
+```json
+{
+  "format": "blackwire-findings",
+  "version": 1,
+  "project": "demo",
+  "redacted": true,
+  "findings": [{
+    "title": "...", "severity": "high", "status": "open", "target": "...",
+    "cvss": "", "cwe": "CWE-639", "description": "...", "steps": "...",
+    "impact": "...", "remediation": "...",
+    "evidence": [{"note": "...", "request": {}, "response": {}}]
+  }]
+}
+```
+
+`severity`: `critical`, `high`, `medium`, `low`, `info`. `status`: `open`, `confirmed`,
+`fixed`, `accepted`, `false_positive`. Con `redacted` se tachan las credenciales
+reconocibles; revisa el archivo antes de compartirlo.
 
 ## Contribuir
 

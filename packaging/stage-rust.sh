@@ -7,7 +7,7 @@
 # (En macOS los añade build-macos.sh dentro de Contents/Resources.)
 set -euo pipefail
 
-VERSION="${1:-2.5.1}"
+VERSION="${1:-2.6.0}"
 cd "$(dirname "$0")/.."
 TARGET="${CARGO_TARGET_DIR:-desktop-rs/target}/release"
 

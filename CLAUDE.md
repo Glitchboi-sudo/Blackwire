@@ -25,7 +25,7 @@ python desktop/run.py        # launch the native desktop app (needs PySide6 on t
 ```
 Three constraints that will otherwise waste your time:
 - **There is no web UI.** It was removed in v2.0.0 (EOL). The only interface is the native desktop app in `desktop/`; do not reintroduce a browser frontend.
-- **The API needs a token when `BLACKWIRE_TOKEN` is set** (always in packaged builds) and never answers web pages: see `backend/services/guard.py`. Everything that writes history goes through `backend/services/capture.py`, and every tool sends through `backend/services/sender.py`.
+- **The API needs a token when `BLACKWIRE_TOKEN` is set** (always in packaged builds) and never answers web pages: see `backend/services/guard.py`. Everything that writes history goes through `backend/services/capture.py`, and every tool sends through `backend/services/sender.py`. Headers are `{name: value}`, with a list as value for repeated names (`backend/utils/headers.py`).
 - **The mitmproxy CA lives at `~/.mitmproxy/`.** If HTTPS interception breaks, delete that directory and run `make cert`.
 
 # Commands

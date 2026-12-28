@@ -37,7 +37,7 @@ Para desarrollar, usa otro backend con `BLACKWIRE_BASE_URL`, no el de trabajo.
 | `src/widgets/` | Visor HTTP, editor, diff, divisores, formularios |
 | `src/api/`, `bridge.rs`, `realtime.rs` | REST, hilo tokio, WS y SSE |
 | `src/runtime.rs` | Ciclo de vida del backend (Docker o host) |
-| `src/mcp.rs` | Servidor MCP |
+| `src/mcp.rs`, `src/mcp/` | Servidor MCP |
 | `i18n/` | Catálogos es/pt (el inglés es el idioma fuente) |
 
 ## Diferencias con la app en Python
@@ -51,6 +51,7 @@ Para desarrollar, usa otro backend con `BLACKWIRE_BASE_URL`, no el de trabajo.
 
 ## Pendiente
 
+- Las tareas de Authorization no sobreviven a cerrar la app.
 - Probar Webhook.site contra el servicio real.
 - Probar los diálogos nativos de abrir/guardar y los imports muy grandes.
 - La mayoría de páginas solo están en español, como en Python; se traducen la
@@ -66,11 +67,22 @@ Para desarrollar, usa otro backend con `BLACKWIRE_BASE_URL`, no el de trabajo.
   lo hereda. Los clientes Python de `desktop/` solo funcionan sin token.
 - Las páginas de render/replay se abren con un ticket temporal y en `sandbox`.
 
+## Envío, sesión y hallazgos (v2.6.0)
+
+- Cabeceras: `{nombre: valor}`; si un nombre se repite, el valor es una lista
+  (`backend/utils/headers.py`, `src/rawhttp.rs`).
+- `services/rawhttp.py` envía los bytes tal cual, solo por HTTP/1.1. El envío normal
+  conserva la ruta escrita (`/a/../b`).
+- `services/relogin.py` ejecuta la macro de login una vez por caducidad, con 60 s de
+  espera entre intentos. Solo actúa si el request usa alguna `{{variable}}`.
+- `services/authz.py` compara la respuesta original con la de cada identidad. Es una
+  heurística por parecido: «Revisar» necesita criterio humano.
+- Los hallazgos guardan copias de los requests: borrar el historial no los afecta.
+- La importación omite lo que pasa del tope de requests por colección, y lo avisa.
+
 ## Limitaciones del backend (afectan a las dos apps)
 
 - «Drop all» no avisa a los demás clientes.
-- Las cabeceras viajan como diccionario: se pierden las repetidas.
-- Repeater (httpx) normaliza `/a/../b` y rechaza un `Content-Length` incorrecto.
 - Importar Burp ignora el proyecto de la URL y escribe en el activo.
 - Importar JSON no refresca el scope en memoria: editarlo después lo pisa.
 - Los nombres de proyecto no se validan (path traversal); este cliente los rechaza.
