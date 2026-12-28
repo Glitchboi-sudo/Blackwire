@@ -8,6 +8,8 @@ import gzip
 import base64
 from typing import Dict, Any, Optional, Tuple
 
+from utils.headers import first
+
 # Size limits in bytes
 MAX_PREVIEW_SIZE = 100 * 1024  # 100KB for preview
 MAX_INLINE_SIZE = 1 * 1024 * 1024  # 1MB max inline (beyond this, require explicit load)
@@ -17,7 +19,7 @@ TRUNCATE_AT = 50 * 1024  # 50KB - truncate long strings at this point for previe
 def detect_content_type(content: str, headers: Optional[Dict] = None) -> str:
     """Detect content type from headers or content."""
     if headers:
-        content_type = headers.get('content-type', headers.get('Content-Type', ''))
+        content_type = first(headers, 'content-type')
         if content_type:
             return content_type.lower()
 

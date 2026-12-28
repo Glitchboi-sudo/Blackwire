@@ -14,6 +14,8 @@ from fastapi.responses import HTMLResponse, Response
 
 from services.guard import issue_ticket
 
+from utils.headers import first
+
 router = APIRouter()
 
 # El contenido es del objetivo: con `sandbox` corre en un origen opaco, sin acceso a
@@ -61,7 +63,7 @@ async def render_response(rid: int):
         if headers_json:
             try:
                 headers = json.loads(headers_json)
-                content_type = headers.get("content-type", headers.get("Content-Type", "text/html"))
+                content_type = first(headers, "content-type") or "text/html"
             except Exception:
                 pass
         return Response(
@@ -175,7 +177,7 @@ async def download_response_body(rid: int):
         except Exception:
             try:
                 headers = json.loads(headers_json) if headers_json else {}
-                ct = headers.get('Content-Type', headers.get('content-type', ''))
+                ct = first(headers, 'content-type') or ''
                 if 'html' in ct.lower():
                     filename = f"response_{rid}_body.html"
                 elif 'xml' in ct.lower():

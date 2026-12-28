@@ -47,6 +47,15 @@ class AddonTests(unittest.TestCase):
             self.addCleanup(patch.stop)
         self.addon = mitm_addon.BlackwireAddon()
 
+    def test_repeated_headers_are_captured_and_restored(self) -> None:
+        flow = make_flow(b"x", resp=True)
+        flow.response.headers.add("Set-Cookie", "a=1")
+        flow.response.headers.add("Set-Cookie", "b=2")
+        captured = mitm_addon.header_dict(flow.response.headers)
+        self.assertEqual(captured["Set-Cookie"], ["a=1", "b=2"])
+        mitm_addon.set_headers(flow.response.headers, captured)
+        self.assertEqual(flow.response.headers.get_all("Set-Cookie"), ["a=1", "b=2"])
+
     def queued(self) -> list:
         return [d for path, d in self.sent if path.endswith("/intercept")]
 

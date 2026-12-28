@@ -6,13 +6,16 @@ herramientas (Repeater, Intruder, Collections, macros) los usan como `{{nombre}}
 Los valores viven en memoria, separados por proyecto.
 """
 
+import json
 import logging
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 import aiosqlite
 
 from config import get_project_db
+from services import settings
+from utils.headers import to_pairs
 
 logger = logging.getLogger('blackwire')
 
@@ -21,6 +24,9 @@ MAX_TEXT = 2 * 1024 * 1024
 
 _values: Dict[str, Dict[str, str]] = {}
 _rules: Dict[str, List[dict]] = {}
+_loaded: Set[str] = set()
+
+MANUAL = "session_variables"
 
 
 def invalidate(project: Optional[str] = None) -> None:
@@ -35,10 +41,39 @@ def forget(project: str) -> None:
     """Olvida todo lo del proyecto (al borrarlo)."""
     _rules.pop(project, None)
     _values.pop(project, None)
+    _loaded.discard(project)
+    settings.invalidate(project)
 
 
-def values(project: Optional[str]) -> Dict[str, str]:
-    return dict(_values.get(project or "", {}))
+async def values(project: Optional[str]) -> Dict[str, str]:
+    if not project:
+        return {}
+    if project not in _loaded:
+        manual = await settings.get(project, MANUAL, {})
+        # Lo ya extraído del tráfico es más reciente que lo guardado a mano.
+        _values[project] = {**manual, **_values.get(project, {})}
+        _loaded.add(project)
+    return dict(_values[project])
+
+
+async def define(project: str, name: str, value: Optional[str]) -> None:
+    """Fija a mano una variable (None la borra). Se conserva entre sesiones."""
+    await values(project)
+    manual = await settings.get(project, MANUAL, {})
+    if value is None:
+        manual.pop(name, None)
+        _values[project].pop(name, None)
+    else:
+        manual[name] = _values[project][name] = value
+    await settings.put(project, MANUAL, manual)
+
+
+async def used(project: str, *parts: Any) -> Set[str]:
+    """Variables de sesión que aparecen en una petición, tengan valor o no."""
+    names = {r["variable"] for r in await _load_rules(project)}
+    names |= set(await values(project))
+    text = json.dumps(parts, ensure_ascii=False, default=str)
+    return {n for n in names if "{{" + n + "}}" in text}
 
 
 async def _load_rules(project: str) -> List[dict]:
@@ -53,7 +88,7 @@ async def _load_rules(project: str) -> List[dict]:
 
 
 def _text(target: str, header: str, url: str, headers: Any, body: Any) -> str:
-    pairs = headers.items() if isinstance(headers, dict) else (headers or [])
+    pairs = to_pairs(headers)
     if target == "url":
         return url
     if target == "headers":

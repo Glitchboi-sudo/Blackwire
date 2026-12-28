@@ -22,8 +22,8 @@ import config  # noqa: E402
 import db  # noqa: E402
 import main  # noqa: E402
 from routes import export_import, internal, projects, scope, search  # noqa: E402
-from services import (capture, guard, proxy_control, session_vars,  # noqa: E402
-                      state)
+from services import (capture, guard, proxy_control, relogin,  # noqa: E402
+                      session_vars, settings, state)
 
 
 class Target(BaseHTTPRequestHandler):
@@ -62,17 +62,19 @@ class ApiCase(unittest.IsolatedAsyncioTestCase):
         for module in (config, db, projects, export_import):
             patches.append((module, "get_project_path", path))
         for module in (config, db, export_import, internal, scope, search, capture,
-                       session_vars):
+                       session_vars, settings, relogin):
             patches.append((module, "get_project_db", database))
         for target, name, value in patches:
             patch = mock.patch.object(target, name, value)
             patch.start()
             self.addCleanup(patch.stop)
-        git = mock.patch.object(projects, "GitManager")
-        git.start().return_value.init_repo = mock.AsyncMock()
-        self.addCleanup(git.stop)
-        session_vars._rules.clear()
-        session_vars._values.clear()
+        for module in (projects, export_import):
+            git = mock.patch.object(module, "GitManager")
+            git.start().return_value.init_repo = mock.AsyncMock()
+            self.addCleanup(git.stop)
+        for cache in (session_vars._rules, session_vars._values, session_vars._loaded,
+                      settings._cache, relogin._paused):
+            cache.clear()
         self.api = httpx.AsyncClient(
             transport=httpx.ASGITransport(app=main.app), base_url="http://127.0.0.1")
         self.addAsyncCleanup(self.api.aclose)
@@ -293,7 +295,7 @@ class SenderTests(ApiCase):
         self.assertEqual((row["source"], row["mime"]), ("intruder", "application/json"))
         self.assertGreater(row["response_size"], 0)
         detail = (await self.api.get(f"/api/requests/{row['id']}/detail")).json()
-        self.assertEqual(detail["headers"]["X-A"], "1, 2")
+        self.assertEqual(detail["headers"]["X-A"], ["1", "2"])
 
     async def test_every_redirect_hop_is_recorded(self) -> None:
         res = await self.send("/jump", follow_redirects=True)

@@ -35,6 +35,7 @@ from routes.collections import router as collections_router, init_collections_ro
 from routes.git import router as git_router, init_git_routes
 from routes.intruder import router as intruder_router, init_intruder_routes
 from routes.session import router as session_router, init_session_routes
+from routes.findings import router as findings_router, init_findings_routes
 from routes.search import (router as search_router, init_search_routes,
                            REQ_LIST_COLS, row_to_list_item)
 # Routers con estado (importan sus dependencias directamente; no requieren init)
@@ -92,6 +93,7 @@ init_collections_routes(get_db=get_db)
 init_git_routes(get_current_project=state.get_current_project)
 init_intruder_routes(get_db=get_db)
 init_session_routes(get_db=get_db)
+init_findings_routes(get_db=get_db)
 init_search_routes(get_db=get_db, get_db_with_regex=get_db_with_regex,
                    get_current_project=state.get_current_project)
 
@@ -101,7 +103,7 @@ for _router in (console_router, requests_v2_router, bypass_router,
                 collections_router, git_router, intruder_router, session_router,
                 search_router, projects_router, export_import_router, extensions_router,
                 webhook_router, scope_router, intercept_router, proxy_router, internal_router,
-                mcp_router):
+                mcp_router, findings_router):
     app.include_router(_router)
 
 # Sin CORS: ningún navegador consume esta API. Va el último para ser el primero en

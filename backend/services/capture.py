@@ -16,6 +16,7 @@ import aiosqlite
 
 from config import get_project_db
 from services import session_vars, state
+from utils.headers import first, to_dict
 
 
 _INSERT = """INSERT INTO requests (method,url,headers,body,response_status,
@@ -24,22 +25,8 @@ _INSERT = """INSERT INTO requests (method,url,headers,body,response_status,
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"""
 
 
-def _headers(value: Any) -> dict:
-    """Headers como dict; los nombres repetidos se unen como en HTTP."""
-    if isinstance(value, dict):
-        return value
-    out: dict = {}
-    for k, v in value or []:
-        sep = "; " if k.lower() == "cookie" else ", "
-        out[k] = f"{out[k]}{sep}{v}" if k in out else v
-    return out
-
-
 def _mime(headers: dict) -> Optional[str]:
-    for k, v in headers.items():
-        if k.lower() == "content-type":
-            return str(v).split(";")[0].strip().lower() or None
-    return None
+    return (first(headers, "content-type") or "").split(";")[0].strip().lower() or None
 
 
 class _Queue:
@@ -102,8 +89,8 @@ async def store(project: str, data: dict, in_scope: bool,
         f"{data['method']}{data['url']}{data.get('body','')}".encode()
     ).hexdigest()
     now = datetime.now().isoformat()
-    headers = _headers(data.get("headers"))
-    resp_headers = _headers(data.get("response_headers"))
+    headers = to_dict(data.get("headers"))
+    resp_headers = to_dict(data.get("response_headers"))
     mime = _mime(resp_headers)
     kind = data.get("request_type", "http")
     rid = await _insert(project, (

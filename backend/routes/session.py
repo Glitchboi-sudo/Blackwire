@@ -9,10 +9,9 @@ Depende solo de `get_db` (inyectado desde main.py).
 import json
 from datetime import datetime
 
-import httpx
 from fastapi import APIRouter, Body, HTTPException
 
-from services import sender, session_vars, state
+from services import relogin, session_vars, state
 
 router = APIRouter()
 
@@ -76,44 +75,55 @@ async def delete_session_macro(macro_id: int):
 
 @router.post("/api/session/macros/{macro_id}/execute")
 async def execute_session_macro(macro_id: int):
-    async with await get_db_func() as db:
-        cursor = await db.execute("SELECT requests FROM session_macros WHERE id = ?", (macro_id,))
-        row = await cursor.fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="Macro not found")
-
-        requests_data = json.loads(row[0])
-        results = []
-        cookies = httpx.Cookies()  # el login de un paso vale para los siguientes
-
-        for req in requests_data:
-            try:
-                resp, _ = await sender.send(
-                    req.get("method", "GET"), req.get("url", ""),
-                    json.loads(req.get("headers", "{}")), req.get("body"),
-                    source="macro", cookies=cookies)
-                results.append({
-                    "status": "success",
-                    "status_code": resp.status_code,
-                    "headers": dict(resp.headers),
-                    "body": resp.text
-                })
-            except Exception as e:
-                results.append({
-                    "status": "error",
-                    "error": str(e)
-                })
-
-        return {"results": results}
+    results = await relogin.run_macro(_project(), macro_id)
+    if results is None:
+        raise HTTPException(status_code=404, detail="Macro not found")
+    return {"results": results}
 
 
-# --- Rules ---
+# --- Sesión automática ---
+
+def _project() -> str:
+    project = state.get_current_project()
+    if not project:
+        raise HTTPException(status_code=400, detail="No project selected")
+    return project
+
+
+@router.get("/api/session/relogin")
+async def get_relogin():
+    return await relogin.config(_project())
+
+
+@router.put("/api/session/relogin")
+async def set_relogin(data: dict = Body(...)):
+    try:
+        return await relogin.configure(_project(), data)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+# --- Variables ---
 
 @router.get("/api/session/variables")
 async def get_session_variables():
-    """Valores que las reglas han extraído hasta ahora en el proyecto activo."""
-    return session_vars.values(state.get_current_project())
+    """Valores extraídos por las reglas o fijados a mano en el proyecto activo."""
+    return await session_vars.values(state.get_current_project())
 
+
+@router.put("/api/session/variables")
+async def set_session_variables(data: dict = Body(...)):
+    """Fija a mano variables `{nombre: valor}`; null borra la variable."""
+    project = _project()
+    for name, value in data.items():
+        if not name.strip() or set(name) & set("{}"):
+            raise HTTPException(status_code=400, detail="Invalid variable name")
+        await session_vars.define(project, name.strip(),
+                                  None if value is None else str(value))
+    return await session_vars.values(project)
+
+
+# --- Rules ---
 
 @router.get("/api/session/rules")
 async def get_session_rules():

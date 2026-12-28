@@ -15,7 +15,11 @@ from urllib.parse import urlparse
 import httpx
 from mitmproxy import http
 import os
+import sys
 import logging
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from utils.headers import to_dict, to_pairs  # noqa: E402
 
 _alog = logging.getLogger("blackwire.addon")
 
@@ -193,6 +197,18 @@ def body_text(message: http.Message) -> str:
     """Body for storage. Never raises on a corrupt Content-Encoding: the raw
     bytes are kept instead of losing the whole capture."""
     return truncate_body(message.get_content(strict=False))
+
+
+def header_dict(headers) -> dict:
+    """Headers como dict; un nombre repetido lleva la lista de sus valores."""
+    return to_dict(headers.items(multi=True))
+
+
+def set_headers(headers, new) -> None:
+    """Sustituye todos los headers, conservando los repetidos."""
+    headers.clear()
+    for name, value in to_pairs(new):
+        headers.add(name, value)
 
 
 def send_capture(data: dict) -> None:
@@ -420,7 +436,7 @@ class BlackwireAddon:
                 "request_id": request_id,
                 "method": flow.request.method,
                 "url": url,
-                "headers": dict(flow.request.headers),
+                "headers": header_dict(flow.request.headers),
                 "body": body_text(flow.request)
             }
 
@@ -449,9 +465,7 @@ class BlackwireAddon:
                     if "url" in modified:
                         flow.request.url = modified["url"]
                     if "headers" in modified:
-                        flow.request.headers.clear()
-                        for k, v in modified["headers"].items():
-                            flow.request.headers[k] = v
+                        set_headers(flow.request.headers, modified["headers"])
                     body = modified.get("body")
                     # Solo si cambió: también permite vaciarlo, y no reescribe
                     # un body binario o truncado que el usuario no tocó.
@@ -510,10 +524,10 @@ class BlackwireAddon:
                     "request_id": response_id,
                     "method": flow.request.method,
                     "url": url,
-                    "req_headers": dict(flow.request.headers),
+                    "req_headers": header_dict(flow.request.headers),
                     "req_body": body_text(flow.request),
                     "status_code": flow.response.status_code,
-                    "headers": dict(flow.response.headers),
+                    "headers": header_dict(flow.response.headers),
                     "body": body_text(flow.response),
                 }
 
@@ -537,9 +551,7 @@ class BlackwireAddon:
                         if "status_code" in modified:
                             flow.response.status_code = int(modified["status_code"])
                         if "headers" in modified:
-                            flow.response.headers.clear()
-                            for k, v in modified["headers"].items():
-                                flow.response.headers[k] = v
+                            set_headers(flow.response.headers, modified["headers"])
                         if "body" in modified and modified["body"] is not None:
                             flow.response.content = modified["body"].encode()
                         vlog(f"Applied response modifications for {response_id}: keys={list(modified.keys())}")
@@ -548,7 +560,7 @@ class BlackwireAddon:
             data = {
                 "method": flow.request.method,
                 "url": url,
-                "headers": dict(flow.request.headers),
+                "headers": header_dict(flow.request.headers),
                 "body": body_text(flow.request),
                 "request_type": "http",
                 "in_scope": in_scope
@@ -556,7 +568,7 @@ class BlackwireAddon:
 
             if flow.response:
                 data["response_status"] = flow.response.status_code
-                data["response_headers"] = dict(flow.response.headers)
+                data["response_headers"] = header_dict(flow.response.headers)
                 data["response_body"] = body_text(flow.response)
                 data["response_size"] = len(flow.response.raw_content or b"")
                 sent = flow.metadata.get("blackwire_sent")
@@ -583,7 +595,7 @@ class BlackwireAddon:
         data = {
             "method": "WS",
             "url": flow.request.pretty_url,
-            "headers": dict(flow.request.headers),
+            "headers": header_dict(flow.request.headers),
             "body": message.content.decode('utf-8', errors='replace') if isinstance(message.content, bytes) else str(message.content),
             "request_type": "websocket",
             "response_body": f"[WebSocket {'↑' if message.from_client else '↓'}]",
@@ -614,7 +626,7 @@ class BlackwireAddon:
                 data = {
                     "method": flow.request.method,
                     "url": url,
-                    "headers": dict(flow.request.headers),
+                    "headers": header_dict(flow.request.headers),
                     "body": body_text(flow.request),
                     "request_type": "http",
                     "in_scope": match_scope(url, self.config.get("scope_rules", [])),

@@ -18,9 +18,10 @@ from fastapi import APIRouter, Body, HTTPException
 
 from config import get_project_path, get_project_db
 from db import get_db, init_db, get_project_config, save_project_config
-from services import session_vars
+from services import relogin, session_vars
 from services.state import get_current_project
 from utils.git_manager import GitManager
+from utils.headers import to_dict, to_pairs
 
 router = APIRouter()
 
@@ -41,7 +42,8 @@ _EXPORT_TABLES = [
      lambda r: {"id": r[0], "name": r[1], "description": r[2], "created_at": r[3]}),
     ("collection_items", "SELECT * FROM collection_items",
      lambda r: {"collection_id": r[1], "position": r[2], "method": r[3], "url": r[4],
-                "headers": r[5], "body": r[6], "var_extracts": r[7], "created_at": r[8]}),
+                "headers": r[5], "body": r[6], "var_extracts": r[7], "created_at": r[8],
+                "name": r[9] if len(r) > 9 else ""}),
     ("filter_presets", "SELECT * FROM filter_presets",
      lambda r: {"name": r[1], "query": r[2], "ast_json": r[3], "created_at": r[4]}),
     ("session_macros", "SELECT * FROM session_macros",
@@ -51,6 +53,43 @@ _EXPORT_TABLES = [
                 "header_name": r[5], "regex_pattern": r[6], "extract_group": r[7],
                 "variable_name": r[8], "created_at": r[9]}),
 ]
+
+# Tablas posteriores: se exportan e importan columna a columna. La evidencia apunta
+# a su hallazgo por `id`, que se reasigna al importar.
+_FINDING = ("title", "severity", "status", "target", "cvss", "cwe", "description",
+            "steps", "impact", "remediation", "created_at", "updated_at")
+_EVIDENCE = ("note", "method", "url", "headers", "body", "response_status",
+             "response_headers", "response_body", "created_at")
+_EXPORT_COLUMNS = {
+    "auth_identities": ("name", "headers", "created_at"),
+    "project_settings": ("key", "value"),
+    "findings": ("id", *_FINDING),
+    "finding_evidence": ("finding_id", *_EVIDENCE),
+}
+
+
+async def _import_columns(db, data: dict) -> None:
+    async def insert(table: str, columns: tuple, row: dict, verb: str = "INSERT"):
+        known = [c for c in columns if row.get(c) is not None]
+        marks = ", ".join("?" * len(known))
+        cursor = await db.execute(
+            f"{verb} INTO {table} ({', '.join(known)}) VALUES ({marks})",
+            [row[c] for c in known])
+        return cursor.lastrowid
+
+    for row in data.get("auth_identities", []):
+        await insert("auth_identities", _EXPORT_COLUMNS["auth_identities"], row)
+    for row in data.get("project_settings", []):
+        # El login automático apunta a una macro por id, que aquí es otra.
+        if row.get("key") != relogin.KEY:
+            await insert("project_settings", ("key", "value"), row, "INSERT OR REPLACE")
+    ids = {}
+    for row in data.get("findings", []):
+        ids[row.get("id")] = await insert("findings", _FINDING, row)
+    for row in data.get("finding_evidence", []):
+        if row.get("finding_id") in ids:
+            row = {**row, "finding_id": ids[row["finding_id"]]}
+            await insert("finding_evidence", ("finding_id", *_EVIDENCE), row)
 
 
 @router.get("/api/projects/{name}/export")
@@ -76,6 +115,19 @@ async def export_project(name: str):
                 async with db.execute(query) as cur:
                     async for row in cur:   # una fila a la vez, sin fetchall()
                         yield ('' if count == 0 else ',') + json.dumps(mapper(row))
+                        count += 1
+                yield ']'
+                stats['total_' + key] = count
+            cursor = await db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            tables = {r[0] for r in await cursor.fetchall()}
+            for key, columns in _EXPORT_COLUMNS.items():
+                if key not in tables:
+                    continue  # proyecto sin abrir desde que existe la tabla
+                yield ', ' + json.dumps(key) + ': ['
+                count = 0
+                async with db.execute(f"SELECT {', '.join(columns)} FROM {key}") as cur:
+                    async for row in cur:
+                        yield ('' if count == 0 else ',') + json.dumps(dict(zip(columns, row)))
                         count += 1
                 yield ']'
                 stats['total_' + key] = count
@@ -108,7 +160,7 @@ def _burp_item_xml(row) -> str:
     if headers:
         try:
             headers_dict = json.loads(headers) if isinstance(headers, str) else headers
-            for k, v in headers_dict.items():
+            for k, v in to_pairs(headers_dict):
                 request_text += f"{k}: {v}\r\n"
         except Exception:
             pass
@@ -124,7 +176,7 @@ def _burp_item_xml(row) -> str:
         if resp_headers:
             try:
                 resp_headers_dict = json.loads(resp_headers) if isinstance(resp_headers, str) else resp_headers
-                for k, v in resp_headers_dict.items():
+                for k, v in to_pairs(resp_headers_dict):
                     response_text += f"{k}: {v}\r\n"
                     if k.lower() == "content-type":
                         mime_type = v.split(';')[0].strip().split('/')[-1]
@@ -264,7 +316,7 @@ async def import_burp_xml(name: str, xml_content: str = Body(..., media_type="te
                             response_text = response_elem.text
 
                     # Separar headers y body del request
-                    request_headers = {}
+                    request_headers = []
                     request_body = ''
                     if request_text:
                         parts = request_text.split('\r\n\r\n', 1)
@@ -276,10 +328,10 @@ async def import_burp_xml(name: str, xml_content: str = Body(..., media_type="te
                         for line in header_lines:
                             if ': ' in line:
                                 key, value = line.split(': ', 1)
-                                request_headers[key] = value
+                                request_headers.append((key, value))
 
                     # Separar headers y body del response
-                    response_headers = {}
+                    response_headers = []
                     response_body = ''
                     if response_text:
                         parts = response_text.split('\r\n\r\n', 1)
@@ -291,7 +343,7 @@ async def import_burp_xml(name: str, xml_content: str = Body(..., media_type="te
                         for line in header_lines:
                             if ': ' in line:
                                 key, value = line.split(': ', 1)
-                                response_headers[key] = value
+                                response_headers.append((key, value))
 
                     # Insertar en la base de datos
                     await db.execute("""
@@ -301,10 +353,10 @@ async def import_burp_xml(name: str, xml_content: str = Body(..., media_type="te
                     """, (
                         method,
                         url,
-                        json.dumps(request_headers),
+                        json.dumps(to_dict(request_headers)),
                         request_body,
                         int(status) if status else None,
-                        json.dumps(response_headers),
+                        json.dumps(to_dict(response_headers)),
                         response_body,
                         timestamp,
                         'http',
@@ -402,11 +454,11 @@ async def import_project_create(data: dict = Body(...)):
             old_coll_id = item["collection_id"]
             new_coll_id = collection_id_map.get(old_coll_id, old_coll_id)
             await db.execute("""
-                INSERT INTO collection_items (collection_id, position, method, url, headers, body, var_extracts, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO collection_items (collection_id, position, method, url, headers, body, var_extracts, created_at, name)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (new_coll_id, item["position"], item["method"], item["url"],
                   item.get("headers", "{}"), item.get("body"), item.get("var_extracts", "[]"),
-                  item["created_at"]))
+                  item["created_at"], item.get("name") or ""))
 
         # Importar filter presets
         for preset in data["data"].get("filter_presets", []):
@@ -430,6 +482,7 @@ async def import_project_create(data: dict = Body(...)):
                   rule.get("header_name"), rule["regex_pattern"], rule.get("extract_group", 1),
                   rule["variable_name"], rule["created_at"]))
 
+        await _import_columns(db, data["data"])
         await db.commit()
 
     return {
@@ -449,7 +502,7 @@ async def import_project_merge(name: str, data: dict = Body(...), clear_existing
         raise HTTPException(status_code=400, detail="Invalid import format")
 
     await init_db(name)  # migra el esquema si el proyecto no se ha abierto aún
-    session_vars.invalidate(name)
+    session_vars.forget(name)
     db_path = get_project_db(name)
     async with aiosqlite.connect(db_path) as db:
         # Limpiar datos si se solicita
@@ -461,6 +514,8 @@ async def import_project_merge(name: str, data: dict = Body(...), clear_existing
             await db.execute("DELETE FROM filter_presets")
             await db.execute("DELETE FROM session_macros")
             await db.execute("DELETE FROM session_rules")
+            for table in _EXPORT_COLUMNS:
+                await db.execute(f"DELETE FROM {table}")
 
         # Importar requests
         for req in data["data"].get("requests", []):
@@ -500,11 +555,11 @@ async def import_project_merge(name: str, data: dict = Body(...), clear_existing
             old_coll_id = item["collection_id"]
             new_coll_id = collection_id_map.get(old_coll_id, old_coll_id)
             await db.execute("""
-                INSERT INTO collection_items (collection_id, position, method, url, headers, body, var_extracts, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO collection_items (collection_id, position, method, url, headers, body, var_extracts, created_at, name)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (new_coll_id, item["position"], item["method"], item["url"],
                   item.get("headers", "{}"), item.get("body"), item.get("var_extracts", "[]"),
-                  item["created_at"]))
+                  item["created_at"], item.get("name") or ""))
 
         # Importar filter presets
         for preset in data["data"].get("filter_presets", []):
@@ -531,8 +586,10 @@ async def import_project_merge(name: str, data: dict = Body(...), clear_existing
                   rule.get("header_name"), rule["regex_pattern"], rule.get("extract_group", 1),
                   rule["variable_name"], rule["created_at"]))
 
+        await _import_columns(db, data["data"])
         await db.commit()
 
+    session_vars.forget(name)  # lo leído mientras se importaba ya no vale
     # Actualizar config si viene en el import
     if "config" in data:
         current_config = await get_project_config(name)

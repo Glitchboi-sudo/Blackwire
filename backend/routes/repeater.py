@@ -12,6 +12,7 @@ from fastapi import APIRouter, Body
 
 from schemas import RepeaterRequest
 from services import sender
+from utils.headers import first, to_dict
 
 router = APIRouter()
 
@@ -75,12 +76,26 @@ async def delete_repeater(item_id: int):
 
 @router.post("/api/repeater/send-raw")
 async def send_raw(data: dict = Body(...)):
+    """Envía una petición. Con `raw`, ese texto sale byte a byte al host de `url`."""
+    source, record = data.get("source", "repeater"), data.get("record", True)
     try:
+        if data.get("raw") is not None:
+            result, rid = await sender.send_raw(
+                data.get("url", ""), data["raw"], source, record)
+            location = first(result.headers, "location")
+            is_redirect = 300 <= result.status < 400
+            return {
+                "status_code": result.status, "headers": to_dict(result.headers),
+                "body": result.text, "elapsed": result.elapsed, "size": result.size,
+                "is_redirect": is_redirect,
+                "redirect_url": location if is_redirect else None,
+                "redirect_chain": [], "final_url": None, "request_id": rid,
+                "trailing": result.trailing or None, "note": result.note,
+            }
         follow = data.get("follow_redirects", False)
-        resp, elapsed = await sender.send(
+        resp, elapsed, rid = await sender.send(
             data.get("method", "GET"), data.get("url", ""), data.get("headers"),
-            data.get("body"), follow=follow, source=data.get("source", "repeater"),
-            record=data.get("record", True))
+            data.get("body"), follow=follow, source=source, record=record)
         # Detectar redirección (3xx con header Location).
         is_redirect = 300 <= resp.status_code < 400
         redirect_url = resp.headers.get("location", None) if is_redirect else None
@@ -94,10 +109,12 @@ async def send_raw(data: dict = Body(...)):
                     "location": hr.headers.get("location", "")
                 })
         return {
-            "status_code": resp.status_code, "headers": dict(resp.headers), "body": resp.text,
+            "status_code": resp.status_code,
+            "headers": to_dict(resp.headers.multi_items()), "body": resp.text,
             "elapsed": elapsed, "size": len(resp.content),
             "is_redirect": is_redirect, "redirect_url": redirect_url,
-            "redirect_chain": redirect_chain, "final_url": str(resp.url)
+            "redirect_chain": redirect_chain, "final_url": str(resp.url),
+            "request_id": rid
         }
     except Exception as e:
-        return {"error": str(e)}
+        return {"error": str(e) or type(e).__name__}

@@ -68,8 +68,27 @@ async def init_db(name: str):
             id INTEGER PRIMARY KEY AUTOINCREMENT, collection_id INTEGER NOT NULL,
             position INTEGER NOT NULL, method TEXT NOT NULL, url TEXT NOT NULL,
             headers TEXT NOT NULL DEFAULT '{}', body TEXT, var_extracts TEXT DEFAULT '[]',
-            created_at TEXT NOT NULL,
+            created_at TEXT NOT NULL, name TEXT DEFAULT '',
             FOREIGN KEY (collection_id) REFERENCES collections(id) ON DELETE CASCADE)""")
+        await db.execute("""CREATE TABLE IF NOT EXISTS project_settings (
+            key TEXT PRIMARY KEY, value TEXT NOT NULL)""")
+        await db.execute("""CREATE TABLE IF NOT EXISTS auth_identities (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+            headers TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL)""")
+        await db.execute("""CREATE TABLE IF NOT EXISTS findings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
+            severity TEXT NOT NULL DEFAULT 'info', status TEXT NOT NULL DEFAULT 'open',
+            target TEXT DEFAULT '', cvss TEXT DEFAULT '', cwe TEXT DEFAULT '',
+            description TEXT DEFAULT '', steps TEXT DEFAULT '', impact TEXT DEFAULT '',
+            remediation TEXT DEFAULT '', created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL)""")
+        # Copia del intercambio: la evidencia sobrevive al borrado del historial.
+        await db.execute("""CREATE TABLE IF NOT EXISTS finding_evidence (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, finding_id INTEGER NOT NULL,
+            request_id INTEGER, note TEXT DEFAULT '', method TEXT NOT NULL,
+            url TEXT NOT NULL, headers TEXT NOT NULL DEFAULT '{}', body TEXT,
+            response_status INTEGER, response_headers TEXT, response_body TEXT,
+            created_at TEXT NOT NULL)""")
         await db.execute("""CREATE TABLE IF NOT EXISTS filter_presets (
             id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
             query TEXT NOT NULL, ast_json TEXT NOT NULL, created_at TEXT NOT NULL)""")
@@ -108,6 +127,7 @@ async def init_db(name: str):
             ("requests", "duration_ms INTEGER"),
             ("requests", "response_size INTEGER"),
             ("requests", "mime TEXT"),
+            ("collection_items", "name TEXT DEFAULT ''"),
         ):
             cursor = await db.execute(f"PRAGMA table_info({table})")
             known = {r[1] for r in await cursor.fetchall()}

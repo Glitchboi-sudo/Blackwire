@@ -55,6 +55,7 @@ class CollectionItemCreate(BaseModel):
     url: str
     headers: dict = {}
     body: Optional[str] = None
+    name: str = ""
     var_extracts: List[dict] = []
     position: Optional[int] = None
 
