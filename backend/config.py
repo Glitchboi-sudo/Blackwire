@@ -33,6 +33,10 @@ RUNTIME_DIR = _writable_dir
 # que mitm_addon.py lee en su loop de polling.
 BACKEND_DIR = Path(__file__).parent.resolve()
 
+# --- Acceso a la API ---
+# Lo fija la app de escritorio; vacío en desarrollo (ver services/guard.py).
+API_TOKEN = os.getenv("BLACKWIRE_TOKEN", "").strip()
+
 # --- Webhook.site ---
 WEBHOOKSITE_BASE = "https://webhook.site"
 WEBHOOKSITE_API_BASE = "https://webhook.site"

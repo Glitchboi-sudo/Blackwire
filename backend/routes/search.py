@@ -22,12 +22,24 @@ from utils.httpql import compile_httpql_ast
 router = APIRouter()
 
 # Columnas devueltas en los listados de requests (orden fijo: ver row_to_list_item).
-REQ_LIST_COLS = "id, method, url, response_status, timestamp, request_type, saved, in_scope"
+REQ_LIST_COLS = ("id, method, url, response_status, timestamp, request_type, saved, in_scope, "
+                 "source, duration_ms, response_size, mime, tags, notes")
+
+
+def parse_tags(raw):
+    """Lista de etiquetas; vacía si la columna trae algo ilegible."""
+    try:
+        tags = json.loads(raw or "[]")
+    except ValueError:
+        return []
+    return [str(t) for t in tags] if isinstance(tags, list) else []
 
 
 def row_to_list_item(r):
     return {"id": r[0], "method": r[1], "url": r[2], "response_status": r[3],
-            "timestamp": r[4], "request_type": r[5], "saved": bool(r[6]), "in_scope": bool(r[7])}
+            "timestamp": r[4], "request_type": r[5], "saved": bool(r[6]), "in_scope": bool(r[7]),
+            "source": r[8] or "proxy", "duration_ms": r[9], "response_size": r[10],
+            "mime": r[11], "tags": parse_tags(r[12]), "notes": r[13] or ""}
 
 
 get_db_func = None
@@ -81,6 +93,9 @@ async def search_requests(body: dict = Body(...)):
     in_scope_only = body.get("in_scope_only", False)
     page = body.get("page", 1)
     page_size = body.get("page_size", 500)
+    # Con `after_id` solo se devuelve lo posterior: el historial en vivo añade
+    # filas sin repetir la búsqueda entera.
+    after_id = body.get("after_id")
 
     # Solo usar la conexión con regex cuando el AST contiene operadores regex.
     use_regex = ast is not None
@@ -89,6 +104,10 @@ async def search_requests(body: dict = Body(...)):
     else:
         db = await aiosqlite.connect(get_project_db(get_current_project_func()))
     try:
+        # Antes de buscar: lo que entre mientras tanto se verá en la siguiente.
+        cursor = await db.execute("SELECT MAX(id) FROM requests")
+        last_id = (await cursor.fetchone())[0] or 0
+
         # Query base de filtrado.
         base_query = "FROM requests WHERE 1=1"
         params = []
@@ -96,6 +115,9 @@ async def search_requests(body: dict = Body(...)):
             base_query += " AND saved = 1"
         if in_scope_only:
             base_query += " AND in_scope = 1"
+        if after_id is not None:
+            base_query += " AND id > ?"
+            params.append(int(after_id))
         if ast:
             presets_map = {}
             cursor = await db.execute("SELECT name, ast_json FROM filter_presets")
@@ -130,6 +152,7 @@ async def search_requests(body: dict = Body(...)):
         return {
             "requests": [row_to_list_item(r) for r in rows],
             "total": total,
+            "last_id": last_id,
             "page": page,
             "page_size": page_size,
             "total_pages": total_pages
@@ -179,6 +202,30 @@ async def toggle_save(rid: int):
         await db.execute("UPDATE requests SET saved = ? WHERE id = ?", (0 if row[0] else 1, rid))
         await db.commit()
         return {"saved": not row[0]}
+
+
+@router.put("/api/requests/{rid}/annotate")
+async def annotate_request(rid: int, data: dict = Body(...)):
+    """Cambia las etiquetas y/o la nota de un request."""
+    fields, params = [], []
+    if "tags" in data:
+        tags = [str(t).strip() for t in data["tags"] or []]
+        # Sin repetidos y en su orden; texto legible para poder filtrar por él.
+        tags = list(dict.fromkeys(t for t in tags if t))
+        fields.append("tags = ?")
+        params.append(json.dumps(tags, ensure_ascii=False))
+    if "notes" in data:
+        fields.append("notes = ?")
+        params.append(str(data["notes"] or ""))
+    if not fields:
+        raise HTTPException(status_code=400, detail="Nothing to change")
+    async with await get_db_func() as db:
+        cursor = await db.execute(
+            f"UPDATE requests SET {', '.join(fields)} WHERE id = ?", (*params, rid))
+        await db.commit()
+        if not cursor.rowcount:
+            raise HTTPException(status_code=404, detail="Request not found")
+        return {"status": "updated"}
 
 
 @router.delete("/api/requests/{rid}")

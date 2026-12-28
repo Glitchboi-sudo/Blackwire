@@ -51,7 +51,8 @@ async def init_db(name: str):
             headers TEXT NOT NULL, body TEXT, response_status INTEGER, response_headers TEXT,
             response_body TEXT, timestamp TEXT NOT NULL, request_type TEXT DEFAULT 'http',
             tags TEXT DEFAULT '[]', notes TEXT, saved INTEGER DEFAULT 0, in_scope INTEGER DEFAULT 1,
-            hash TEXT UNIQUE)""")
+            hash TEXT UNIQUE, source TEXT DEFAULT 'proxy', duration_ms INTEGER,
+            response_size INTEGER, mime TEXT)""")
         await db.execute("""CREATE TABLE IF NOT EXISTS repeater (
             id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, method TEXT NOT NULL,
             url TEXT NOT NULL, headers TEXT NOT NULL, body TEXT, created_at TEXT NOT NULL,
@@ -96,12 +97,22 @@ async def init_db(name: str):
         await db.execute("CREATE INDEX IF NOT EXISTS idx_req_ts ON requests(timestamp)")
         await db.execute("CREATE INDEX IF NOT EXISTS idx_req_status ON requests(response_status)")
         await db.execute("CREATE INDEX IF NOT EXISTS idx_req_id_desc ON requests(id DESC)")
-        # Migración idempotente: columna history (timeline de respuestas del repeater)
-        # para DBs creadas antes de añadir la columna.
-        try:
-            await db.execute("ALTER TABLE repeater ADD COLUMN history TEXT")
-        except Exception:
-            pass
+        # El visor WS agrupa y filtra por URL sin recorrer el resto del historial.
+        await db.execute("CREATE INDEX IF NOT EXISTS idx_req_ws ON requests(url, timestamp) "
+                         "WHERE request_type = 'websocket'")
+        # Migración idempotente de DBs creadas antes de añadir estas columnas. El
+        # orden es el de CREATE TABLE: el export lee las filas por posición.
+        for table, column in (
+            ("repeater", "history TEXT"),
+            ("requests", "source TEXT DEFAULT 'proxy'"),
+            ("requests", "duration_ms INTEGER"),
+            ("requests", "response_size INTEGER"),
+            ("requests", "mime TEXT"),
+        ):
+            cursor = await db.execute(f"PRAGMA table_info({table})")
+            known = {r[1] for r in await cursor.fetchall()}
+            if column.split()[0] not in known:
+                await db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
         await db.commit()
 
 

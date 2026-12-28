@@ -65,7 +65,9 @@ class BlackwireRest:
         self.base_url = base.rstrip("/")
         to = timeout if timeout is not None else float(
             os.environ.get("BLACKWIRE_MCP_TIMEOUT", "15"))
-        self._client = httpx.Client(base_url=self.base_url, timeout=to)
+        token = os.environ.get("BLACKWIRE_TOKEN", "")
+        self._client = httpx.Client(base_url=self.base_url, timeout=to,
+                                    headers={"X-Blackwire-Token": token})
         self._httpql_parse = _load_httpql_parser()
 
     def close(self) -> None:

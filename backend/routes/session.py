@@ -12,6 +12,8 @@ from datetime import datetime
 import httpx
 from fastapi import APIRouter, Body, HTTPException
 
+from services import sender, session_vars, state
+
 router = APIRouter()
 
 get_db_func = None
@@ -82,32 +84,36 @@ async def execute_session_macro(macro_id: int):
 
         requests_data = json.loads(row[0])
         results = []
+        cookies = httpx.Cookies()  # el login de un paso vale para los siguientes
 
-        async with httpx.AsyncClient(verify=False, follow_redirects=False, timeout=30.0) as client:
-            for req in requests_data:
-                try:
-                    resp = await client.request(
-                        method=req.get("method", "GET"),
-                        url=req.get("url", ""),
-                        headers=json.loads(req.get("headers", "{}")),
-                        content=req.get("body", "").encode() if req.get("body") else None
-                    )
-                    results.append({
-                        "status": "success",
-                        "status_code": resp.status_code,
-                        "headers": dict(resp.headers),
-                        "body": resp.text
-                    })
-                except Exception as e:
-                    results.append({
-                        "status": "error",
-                        "error": str(e)
-                    })
+        for req in requests_data:
+            try:
+                resp, _ = await sender.send(
+                    req.get("method", "GET"), req.get("url", ""),
+                    json.loads(req.get("headers", "{}")), req.get("body"),
+                    source="macro", cookies=cookies)
+                results.append({
+                    "status": "success",
+                    "status_code": resp.status_code,
+                    "headers": dict(resp.headers),
+                    "body": resp.text
+                })
+            except Exception as e:
+                results.append({
+                    "status": "error",
+                    "error": str(e)
+                })
 
         return {"results": results}
 
 
 # --- Rules ---
+
+@router.get("/api/session/variables")
+async def get_session_variables():
+    """Valores que las reglas han extraído hasta ahora en el proyecto activo."""
+    return session_vars.values(state.get_current_project())
+
 
 @router.get("/api/session/rules")
 async def get_session_rules():
@@ -137,6 +143,7 @@ async def create_session_rule(data: dict = Body(...)):
             )
         )
         await db.commit()
+        session_vars.invalidate()
         return {"id": cursor.lastrowid}
 
 
@@ -155,6 +162,7 @@ async def update_session_rule(rule_id: int, data: dict = Body(...)):
             vals.append(rule_id)
             await db.execute("UPDATE session_rules SET " + ", ".join(fields) + " WHERE id = ?", vals)
             await db.commit()
+        session_vars.invalidate()
         return {"status": "updated"}
 
 
@@ -163,4 +171,5 @@ async def delete_session_rule(rule_id: int):
     async with await get_db_func() as db:
         await db.execute("DELETE FROM session_rules WHERE id = ?", (rule_id,))
         await db.commit()
+        session_vars.invalidate()
         return {"status": "deleted"}

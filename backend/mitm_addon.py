@@ -35,7 +35,10 @@ import urllib.request as _urlreq
 import json as _json
 import threading as _threading
 
-_CONSOLE_URL = "http://127.0.0.1:5000/api/console/addon_log"
+# El backend que nos lanzó (en desarrollo puede no ser el puerto 5000).
+BACKEND_URL = os.getenv("BLACKWIRE_INTERNAL_URL", "http://127.0.0.1:5000").rstrip("/")
+AUTH_HEADERS = {"X-Blackwire-Token": os.getenv("BLACKWIRE_TOKEN", "").strip()}
+_CONSOLE_URL = f"{BACKEND_URL}/api/console/addon_log"
 _MITM_LEVEL_MAP = {
     "debug": "DEBUG", "info": "INFO",
     "warn": "WARNING", "warning": "WARNING",
@@ -58,7 +61,7 @@ def _send_console_log(level: str, msg: str, name: str = "mitmproxy") -> None:
         payload = _json.dumps({"level": level, "msg": msg, "name": name}).encode()
         req = _urlreq.Request(
             _CONSOLE_URL, data=payload,
-            headers={"Content-Type": "application/json"}, method="POST"
+            headers={"Content-Type": "application/json", **AUTH_HEADERS}, method="POST"
         )
         with _urlreq.urlopen(req, timeout=0.5):
             pass
@@ -69,7 +72,6 @@ def _send_console_log(level: str, msg: str, name: str = "mitmproxy") -> None:
 
 
 
-BACKEND_URL = "http://127.0.0.1:5000"
 # Rutas de runtime compartidas con el backend (config.py). Se derivan de
 # BLACKWIRE_DATA, así backend y addon coinciden incluso en un install de
 # solo-lectura. Fallback a rutas relativas si config no es importable.
@@ -108,8 +110,10 @@ def load_config() -> dict:
     }
 
 
-def should_filter(url: str) -> bool:
-    """Check if URL should be filtered based on extension"""
+def should_filter(url: str, method: str = "GET") -> bool:
+    """Static assets are not recorded. Only reads: a POST to `x.svg` is an upload."""
+    if method.upper() not in ("GET", "HEAD"):
+        return False
     parsed = urlparse(url)
     path = parsed.path.lower()
     filtered = any(path.endswith(ext) for ext in FILTERED_EXTENSIONS)
@@ -204,7 +208,8 @@ def send_to_backend(endpoint: str, data: dict, retries: int = 4):
     for attempt in range(retries + 1):
         try:
             # Mayor que la espera de SQLite en el backend (30 s).
-            with httpx.Client(timeout=45) as client:
+            with httpx.Client(timeout=45, headers=AUTH_HEADERS,
+                              trust_env=False) as client:
                 r = client.post(f"{BACKEND_URL}{endpoint}", json=data)
                 if VERBOSE:
                     _alog.info(f"[blackwire][backend] POST {endpoint} -> {r.status_code}")
@@ -372,12 +377,15 @@ class BlackwireAddon:
             await self._handle_request(flow)
         except Exception as e:
             _alog.warning(f"[blackwire] error in request hook for {flow.request.pretty_url}: {e}")
+        # Tras Intercept: la espera del usuario no cuenta como duración.
+        flow.metadata["blackwire_sent"] = time.time()
 
     async def _handle_request(self, flow: http.HTTPFlow):
         # Reload config to get latest settings
         self.reload_config()
+        flow.metadata["blackwire_project"] = self.config.get("project")
 
-        if should_filter(flow.request.pretty_url):
+        if should_filter(flow.request.pretty_url, flow.request.method):
             return
 
         url = flow.request.pretty_url
@@ -462,7 +470,7 @@ class BlackwireAddon:
     async def response(self, flow: http.HTTPFlow):
         """Capture response and send to backend"""
         try:
-            if should_filter(flow.request.pretty_url):
+            if should_filter(flow.request.pretty_url, flow.request.method):
                 return
 
             self.reload_config()
@@ -550,7 +558,13 @@ class BlackwireAddon:
                 data["response_status"] = flow.response.status_code
                 data["response_headers"] = dict(flow.response.headers)
                 data["response_body"] = body_text(flow.response)
+                data["response_size"] = len(flow.response.raw_content or b"")
+                sent = flow.metadata.get("blackwire_sent")
+                end = flow.response.timestamp_end
+                if sent and end:
+                    data["duration_ms"] = max(0, round((end - sent) * 1000))
 
+            data["project"] = flow.metadata.get("blackwire_project")
             send_capture(data)
         except Exception as e:
             _alog.warning(f"[blackwire] error in response hook for {flow.request.pretty_url}: {e}")
@@ -572,7 +586,10 @@ class BlackwireAddon:
             "headers": dict(flow.request.headers),
             "body": message.content.decode('utf-8', errors='replace') if isinstance(message.content, bytes) else str(message.content),
             "request_type": "websocket",
-            "response_body": f"[WebSocket {'↑' if message.from_client else '↓'}]"
+            "response_body": f"[WebSocket {'↑' if message.from_client else '↓'}]",
+            "in_scope": match_scope(
+                flow.request.pretty_url, self.config.get("scope_rules", [])),
+            "project": flow.metadata.get("blackwire_project"),
         }
 
         send_capture(data)
@@ -603,7 +620,8 @@ class BlackwireAddon:
                     "in_scope": match_scope(url, self.config.get("scope_rules", [])),
                     "response_status": 502,
                     "response_headers": {"X-Blackwire-Error": error_msg},
-                    "response_body": f"[Proxy Error: {error_msg}]"
+                    "response_body": f"[Proxy Error: {error_msg}]",
+                    "project": flow.metadata.get("blackwire_project"),
                 }
 
                 send_capture(data)

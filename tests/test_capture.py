@@ -19,6 +19,7 @@ from mitmproxy.test import tflow, tutils  # noqa: E402
 
 import mitm_addon  # noqa: E402
 from routes import internal  # noqa: E402
+from services import capture, session_vars  # noqa: E402
 
 CONFIG = {"intercept_enabled": True, "scope_rules": [], "extensions": {}}
 
@@ -91,6 +92,24 @@ class AddonTests(unittest.TestCase):
             asyncio.run(self.addon.response(flow))
         self.assertEqual(self.sent[0][1]["response_body"], "not gzip")
 
+    def test_uploads_to_static_looking_urls_are_captured(self) -> None:
+        for method, captured in ((b"POST", 1), (b"GET", 0)):
+            self.sent.clear()
+            req = tutils.treq(method=method, path=b"/avatar.svg")
+            flow = tflow.tflow(req=req, resp=True)
+            with mock.patch.dict(CONFIG, intercept_enabled=False):
+                asyncio.run(self.addon.response(flow))
+            self.assertEqual(len(self.sent), captured, method)
+
+    def test_a_capture_carries_the_project_it_started_in(self) -> None:
+        flow = make_flow(b"x", resp=True)
+        with mock.patch.dict(CONFIG, intercept_enabled=False, project="old"):
+            asyncio.run(self.addon.request(flow))
+        with mock.patch.dict(CONFIG, intercept_enabled=False, project="new"):
+            asyncio.run(self.addon.response(flow))
+        self.assertEqual(self.sent[0][1]["project"], "old")
+        self.assertEqual(self.sent[0][1]["response_size"], len(b"message"))
+
 
 class RetryTests(unittest.TestCase):
     def test_server_errors_are_retried(self) -> None:
@@ -114,11 +133,13 @@ class StorageTests(unittest.TestCase):
             db.execute(
                 """CREATE TABLE requests (id INTEGER PRIMARY KEY, method, url,
                 headers, body, response_status, response_headers, response_body,
-                timestamp, request_type, in_scope, hash TEXT UNIQUE)"""
+                timestamp, request_type, in_scope, hash TEXT UNIQUE,
+                source, duration_ms, response_size, mime)"""
             )
         for target, name, value in (
             (internal.state, "get_current_project", lambda: "p"),
-            (internal, "get_project_db", lambda _project: self.path),
+            (capture, "get_project_db", lambda _project: self.path),
+            (session_vars, "learn", mock.AsyncMock()),
         ):
             patch = mock.patch.object(target, name, value)
             patch.start()

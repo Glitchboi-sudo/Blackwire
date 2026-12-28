@@ -15,8 +15,10 @@ from datetime import datetime
 from fastapi import APIRouter, Body, HTTPException
 
 from config import PROJECTS_DIR, get_project_path
-from db import get_project_config, save_project_config, init_db
-from services import state
+from db import (get_project_config, save_project_config, init_db,
+                load_project_settings)
+from services import session_vars, state
+from services.proxy_control import update_proxy_config
 from utils.git_manager import GitManager
 from utils.extensions_loader import load_extension_metadata
 from schemas import Project
@@ -96,9 +98,11 @@ async def select_project(name: str):
     state.set_current_project(name)
     logger.info('Selected project %s', name)
     await init_db(name)
-    state.scope_rules = config.get("scope_rules", [])
-    state.intercept_enabled = config.get("intercept_enabled", False)
-    state.extensions_config = config.get("extensions", {})
+    await load_project_settings(name)
+    # El proxy lee su config de un archivo: sin esto seguiría con el scope, las
+    # extensiones y el Intercept del proyecto anterior.
+    await update_proxy_config()
+    await state.broadcast({"type": "intercept_status", "enabled": state.intercept_enabled})
     return {"status": "selected", "project": name}
 
 
@@ -117,5 +121,9 @@ async def delete_project(name: str):
         raise HTTPException(status_code=404, detail="Not found")
     if name == state.get_current_project():
         state.set_current_project(None)
+        state.scope_rules, state.extensions_config = [], {}
+        state.intercept_enabled = False
+        await update_proxy_config()
+    session_vars.forget(name)
     shutil.rmtree(get_project_path(name))
     return {"status": "deleted"}

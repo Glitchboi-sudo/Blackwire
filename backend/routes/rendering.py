@@ -6,12 +6,39 @@ Endpoints para renderizar una respuesta en el navegador, generar una página de
 replay y descargar bodies. Depende solo de `get_db` (inyectado desde main.py).
 """
 
+import html
 import json
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import HTMLResponse, Response
 
+from services.guard import issue_ticket
+
 router = APIRouter()
+
+# El contenido es del objetivo: con `sandbox` corre en un origen opaco, sin acceso a
+# la API ni a otras páginas servidas por ella.
+SANDBOX = {
+    "Content-Security-Policy": "sandbox allow-scripts",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+}
+
+
+def _js(value) -> str:
+    """Literal JSON que no puede cerrar el <script> que lo contiene."""
+    return json.dumps(value).replace("<", "\\u003c")
+
+
+@router.post("/api/tickets")
+async def create_ticket(data: dict = Body(...)):
+    """URL temporal para abrir una página de render/replay en el navegador."""
+    try:
+        return {"url": issue_ticket(str(data.get("path", "")))}
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Path not allowed")
+
 
 get_db_func = None
 
@@ -39,7 +66,8 @@ async def render_response(rid: int):
                 pass
         return Response(
             content=body.encode('utf-8') if isinstance(body, str) else body,
-            media_type=content_type
+            media_type=content_type,
+            headers=SANDBOX
         )
 
 
@@ -71,36 +99,33 @@ async def replay_request(rid: int):
 <body>
     <h2>Replay Request</h2>
     <pre id="request-info">
-Method: {method}
-URL: {url}
-Headers: {json.dumps(headers, indent=2)}
-Body: {body or '(empty)'}
+Method: {html.escape(method)}
+URL: {html.escape(url)}
+Headers: {html.escape(json.dumps(headers, indent=2))}
+Body: {html.escape(body or '(empty)')}
     </pre>
     <button onclick="sendRequest()">Send Request</button>
-    <div id="response"></div>
+    <pre id="response"></pre>
 
     <script>
         async function sendRequest() {{
-            const responseDiv = document.getElementById('response');
-            responseDiv.innerHTML = '<p>Sending...</p>';
-
+            const out = document.getElementById('response');
+            out.textContent = 'Sending...';
             try {{
-                const resp = await fetch('{url}', {{
-                    method: '{method}',
-                    headers: {json.dumps(headers)},
-                    body: {json.dumps(body) if body else 'null'}
+                const resp = await fetch({_js(url)}, {{
+                    method: {_js(method)},
+                    headers: {_js(headers)},
+                    body: {_js(body or None)}
                 }});
-
-                const text = await resp.text();
-                responseDiv.innerHTML = '<h2>Response</h2><pre>Status: ' + resp.status + '\\n\\n' + text + '</pre>';
+                out.textContent = 'Status: ' + resp.status + '\\n\\n' + await resp.text();
             }} catch(e) {{
-                responseDiv.innerHTML = '<p style="color: #f48771;">Error: ' + e.message + '</p>';
+                out.textContent = 'Error: ' + e.message;
             }}
         }}
     </script>
 </body>
 </html>"""
-        return HTMLResponse(content=html_content)
+        return HTMLResponse(content=html_content, headers=SANDBOX)
 
 
 @router.get("/api/requests/{rid}/download-body")

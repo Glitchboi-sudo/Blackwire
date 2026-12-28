@@ -9,10 +9,10 @@ Depende solo de `get_db` (inyectado desde main.py).
 import json
 from datetime import datetime
 
-import httpx
 from fastapi import APIRouter, Body, HTTPException
 
 from schemas import CollectionCreate, CollectionItemCreate, CollectionItemExecute
+from services import sender
 
 router = APIRouter()
 
@@ -180,38 +180,35 @@ async def execute_collection_item(cid: int, iid: int, data: CollectionItemExecut
     var_extracts = json.loads(row[4])
 
     try:
-        async with httpx.AsyncClient(verify=False, timeout=30) as client:
-            start = datetime.now()
-            resp = await client.request(method=method, url=url, headers=headers,
-                content=body.encode() if body else None)
-            elapsed = (datetime.now() - start).total_seconds()
+        resp, elapsed = await sender.send(
+            method, url, headers, body, source="collection")
 
-            extracted = {}
-            resp_body_text = resp.text
-            for ve in var_extracts:
-                vname = ve.get("name")
-                source = ve.get("source", "body")
-                path = ve.get("path", "")
-                if not vname or not path:
-                    continue
-                if source == "body":
-                    try:
-                        parsed = json.loads(resp_body_text)
-                        val = resolve_jsonpath(parsed, path)
-                        if val is not None:
-                            extracted[vname] = val
-                    except json.JSONDecodeError:
-                        pass
-                elif source == "header":
-                    extracted[vname] = resp.headers.get(path, "")
+        extracted = {}
+        resp_body_text = resp.text
+        for ve in var_extracts:
+            vname = ve.get("name")
+            source = ve.get("source", "body")
+            path = ve.get("path", "")
+            if not vname or not path:
+                continue
+            if source == "body":
+                try:
+                    parsed = json.loads(resp_body_text)
+                    val = resolve_jsonpath(parsed, path)
+                    if val is not None:
+                        extracted[vname] = val
+                except json.JSONDecodeError:
+                    pass
+            elif source == "header":
+                extracted[vname] = resp.headers.get(path, "")
 
-            return {
-                "status_code": resp.status_code,
-                "headers": dict(resp.headers),
-                "body": resp_body_text,
-                "elapsed": elapsed,
-                "size": len(resp.content),
-                "extracted_variables": extracted
-            }
+        return {
+            "status_code": resp.status_code,
+            "headers": dict(resp.headers),
+            "body": resp_body_text,
+            "elapsed": elapsed,
+            "size": len(resp.content),
+            "extracted_variables": extracted
+        }
     except Exception as e:
         return {"error": str(e)}

@@ -17,6 +17,9 @@ HTTPQL_FIELD_MAP = {
     ("req", "raw"):     "(COALESCE(headers, '') || ' ' || COALESCE(body, ''))",
     ("req", "len"):     "LENGTH(COALESCE(headers, '') || COALESCE(body, ''))",
     ("req", "tls"):     None,  # caso especial
+    ("req", "source"):  "COALESCE(source, 'proxy')",
+    ("req", "tag"):     "COALESCE(tags, '')",
+    ("req", "note"):    "COALESCE(notes, '')",
     ("resp", "code"):   "response_status",
     ("resp", "raw"):    "(COALESCE(response_headers, '') || ' ' || COALESCE(response_body, ''))",
     ("resp", "len"):    "LENGTH(COALESCE(response_headers, '') || COALESCE(response_body, ''))",

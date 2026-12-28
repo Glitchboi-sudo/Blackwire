@@ -13,11 +13,11 @@ import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 
 from config import PROJECTS_DIR, get_project_db
 from services import state, watchdog
+from services.guard import ApiGuard
 from db import get_db, get_db_with_regex, init_db, load_project_settings
 from services.proxy_control import stop_proxy
 from utils.httpql import compile_httpql_ast
@@ -104,8 +104,9 @@ for _router in (console_router, requests_v2_router, bypass_router,
                 mcp_router):
     app.include_router(_router)
 
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True,
-                   allow_methods=["*"], allow_headers=["*"])
+# Sin CORS: ningún navegador consume esta API. Va el último para ser el primero en
+# ver cada petición, también las de WebSocket.
+app.add_middleware(ApiGuard)
 
 
 # --- Raíz ---
@@ -133,4 +134,4 @@ async def websocket_endpoint(websocket: WebSocket):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=5000)
+    uvicorn.run(app, host="127.0.0.1", port=5000)

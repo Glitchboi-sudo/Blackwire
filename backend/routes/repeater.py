@@ -8,10 +8,10 @@ Depende solo de `get_db` (inyectado desde main.py).
 import json
 from datetime import datetime
 
-import httpx
 from fastapi import APIRouter, Body
 
 from schemas import RepeaterRequest
+from services import sender
 
 router = APIRouter()
 
@@ -77,28 +77,27 @@ async def delete_repeater(item_id: int):
 async def send_raw(data: dict = Body(...)):
     try:
         follow = data.get("follow_redirects", False)
-        async with httpx.AsyncClient(verify=False, timeout=30, follow_redirects=follow, max_redirects=30) as client:
-            start = datetime.now()
-            resp = await client.request(method=data.get("method", "GET"), url=data.get("url", ""),
-                headers=data.get("headers", {}), content=data.get("body", "").encode() if data.get("body") else None)
-            elapsed = (datetime.now() - start).total_seconds()
-            # Detectar redirección (3xx con header Location).
-            is_redirect = 300 <= resp.status_code < 400
-            redirect_url = resp.headers.get("location", None) if is_redirect else None
-            # Si se siguieron redirects, incluir la cadena.
-            redirect_chain = []
-            if follow and resp.history:
-                for hr in resp.history:
-                    redirect_chain.append({
-                        "status_code": hr.status_code,
-                        "url": str(hr.url),
-                        "location": hr.headers.get("location", "")
-                    })
-            return {
-                "status_code": resp.status_code, "headers": dict(resp.headers), "body": resp.text,
-                "elapsed": elapsed, "size": len(resp.content),
-                "is_redirect": is_redirect, "redirect_url": redirect_url,
-                "redirect_chain": redirect_chain, "final_url": str(resp.url)
-            }
+        resp, elapsed = await sender.send(
+            data.get("method", "GET"), data.get("url", ""), data.get("headers"),
+            data.get("body"), follow=follow, source=data.get("source", "repeater"),
+            record=data.get("record", True))
+        # Detectar redirección (3xx con header Location).
+        is_redirect = 300 <= resp.status_code < 400
+        redirect_url = resp.headers.get("location", None) if is_redirect else None
+        # Si se siguieron redirects, incluir la cadena.
+        redirect_chain = []
+        if follow and resp.history:
+            for hr in resp.history:
+                redirect_chain.append({
+                    "status_code": hr.status_code,
+                    "url": str(hr.url),
+                    "location": hr.headers.get("location", "")
+                })
+        return {
+            "status_code": resp.status_code, "headers": dict(resp.headers), "body": resp.text,
+            "elapsed": elapsed, "size": len(resp.content),
+            "is_redirect": is_redirect, "redirect_url": redirect_url,
+            "redirect_chain": redirect_chain, "final_url": str(resp.url)
+        }
     except Exception as e:
         return {"error": str(e)}

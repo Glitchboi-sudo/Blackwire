@@ -18,6 +18,7 @@ from fastapi import APIRouter, Body, HTTPException
 
 from config import get_project_path, get_project_db
 from db import get_db, init_db, get_project_config, save_project_config
+from services import session_vars
 from services.state import get_current_project
 from utils.git_manager import GitManager
 
@@ -30,7 +31,9 @@ _EXPORT_TABLES = [
      lambda r: {"method": r[1], "url": r[2], "headers": r[3], "body": r[4],
                 "response_status": r[5], "response_headers": r[6], "response_body": r[7],
                 "timestamp": r[8], "request_type": r[9], "tags": r[10],
-                "notes": r[11], "saved": r[12], "in_scope": r[13]}),
+                "notes": r[11], "saved": r[12], "in_scope": r[13],
+                # r[14] es el hash. Una DB sin migrar aún no tiene el resto.
+                **dict(zip(("source", "duration_ms", "response_size", "mime"), r[15:]))}),
     ("repeater", "SELECT * FROM repeater",
      lambda r: {"name": r[1], "method": r[2], "url": r[3], "headers": r[4],
                 "body": r[5], "created_at": r[6], "last_response": r[7]}),
@@ -365,12 +368,15 @@ async def import_project_create(data: dict = Body(...)):
         for req in data["data"].get("requests", []):
             await db.execute("""
                 INSERT INTO requests (method, url, headers, body, response_status, response_headers,
-                    response_body, timestamp, request_type, tags, notes, saved, in_scope)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    response_body, timestamp, request_type, tags, notes, saved, in_scope,
+                    source, duration_ms, response_size, mime)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (req["method"], req["url"], req["headers"], req.get("body"),
                   req.get("response_status"), req.get("response_headers"), req.get("response_body"),
                   req["timestamp"], req.get("request_type", "http"), req.get("tags", "[]"),
-                  req.get("notes"), req.get("saved", 0), req.get("in_scope", 1)))
+                  req.get("notes"), req.get("saved", 0), req.get("in_scope", 1),
+                  req.get("source") or "proxy", req.get("duration_ms"),
+                  req.get("response_size"), req.get("mime")))
 
         # Importar repeater
         for rep in data["data"].get("repeater", []):
@@ -442,6 +448,8 @@ async def import_project_merge(name: str, data: dict = Body(...), clear_existing
     if "version" not in data or "data" not in data:
         raise HTTPException(status_code=400, detail="Invalid import format")
 
+    await init_db(name)  # migra el esquema si el proyecto no se ha abierto aún
+    session_vars.invalidate(name)
     db_path = get_project_db(name)
     async with aiosqlite.connect(db_path) as db:
         # Limpiar datos si se solicita
@@ -458,12 +466,15 @@ async def import_project_merge(name: str, data: dict = Body(...), clear_existing
         for req in data["data"].get("requests", []):
             await db.execute("""
                 INSERT INTO requests (method, url, headers, body, response_status, response_headers,
-                    response_body, timestamp, request_type, tags, notes, saved, in_scope)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    response_body, timestamp, request_type, tags, notes, saved, in_scope,
+                    source, duration_ms, response_size, mime)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (req["method"], req["url"], req["headers"], req.get("body"),
                   req.get("response_status"), req.get("response_headers"), req.get("response_body"),
                   req["timestamp"], req.get("request_type", "http"), req.get("tags", "[]"),
-                  req.get("notes"), req.get("saved", 0), req.get("in_scope", 1)))
+                  req.get("notes"), req.get("saved", 0), req.get("in_scope", 1),
+                  req.get("source") or "proxy", req.get("duration_ms"),
+                  req.get("response_size"), req.get("mime")))
 
         # Importar repeater
         for rep in data["data"].get("repeater", []):

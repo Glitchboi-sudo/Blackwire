@@ -7,6 +7,7 @@ Depende solo de `get_db` (inyectado desde main.py).
 """
 
 import asyncio
+from typing import Optional
 
 from fastapi import APIRouter
 
@@ -36,12 +37,25 @@ async def get_ws_connections(limit: int = 500):
 
 
 @router.get("/api/websocket/frames")
-async def get_ws_frames(url: str, limit: int = 500):
+async def get_ws_frames(url: str, limit: int = 500, after_id: Optional[int] = None,
+                        before_id: Optional[int] = None):
+    """Frames en orden de llegada: los últimos, los posteriores a `after_id` o los
+    inmediatamente anteriores a `before_id`."""
+    where, params = "request_type = 'websocket' AND url = ?", [url]
+    if after_id is not None:
+        where += " AND id > ?"
+        params.append(after_id)
+    if before_id is not None:
+        where += " AND id < ?"
+        params.append(before_id)
+    # Con `after_id` se avanza desde el más antiguo para no dejar huecos.
+    order = "ASC" if after_id is not None else "DESC"
     async with await get_db_func() as db:
+        # El id se elige primero: ordenar con los contenidos dentro sale caro.
         cursor = await db.execute(
-            """SELECT id, body, response_body, timestamp
-               FROM requests WHERE request_type = 'websocket' AND url = ?
-               ORDER BY id ASC LIMIT ?""", (url, limit))
+            f"""SELECT id, body, response_body, timestamp FROM requests WHERE id IN (
+                SELECT id FROM requests WHERE {where} ORDER BY id {order} LIMIT ?)
+                ORDER BY id ASC""", (*params, limit))
         rows = await cursor.fetchall()
         return [{"id": r[0], "content": r[1],
                  "direction": "up" if "↑" in (r[2] or "") else "down",
