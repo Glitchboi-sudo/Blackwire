@@ -1,26 +1,40 @@
-La app de escritorio pasa a ser un binario nativo en Rust: ya no necesita Python
-ni Qt. La API del backend y los proyectos existentes no cambian.
+Versión de seguridad y rendimiento. Se recomienda actualizar: hasta la 2.5.0 la API
+quedaba accesible desde la red, sin autenticación.
 
-## Corregido en el proxy
+## Seguridad
 
-- **Intercept ya no congela el proxy.** Con una petición pausada, las siguientes no
-  llegaban a la cola y acababan guardadas como error 502 sin body.
-- Una captura ya no se pierde si la base de datos está ocupada o si la respuesta
-  trae un `Content-Encoding` corrupto.
-- Las peticiones fallidas conservan su body y su scope.
-- Vaciar el body en Intercept tiene efecto.
+- **La API solo escucha en este equipo y pide un token.** Antes, cualquiera en la misma
+  red (o una página web abierta en el navegador) podía leer el historial. El proxy
+  sigue disponible en la red para capturar móviles.
+- **Render y Replay corren aislados**: el JavaScript de una respuesta capturada ya no
+  comparte origen con la API.
 
-## App de escritorio
+## Corregido
 
-- Las mismas herramientas que la versión 2.1.1, con el servidor MCP en el mismo
-  binario (`blackwire-desktop --mcp`).
-- Cada versión usa su propia imagen del backend, así que actualizar la app también
-  actualiza el backend.
+- Cambiar de proyecto actualiza el proxy: antes seguía con el scope, las extensiones y
+  el Intercept del anterior. Una respuesta que llega tarde se guarda en su proyecto.
+- El visor WebSocket muestra los frames más recientes; antes se detenía en los primeros
+  500. *Cargar anteriores* trae el resto.
+- Los mensajes WebSocket grandes ya no se salen de la ventana.
+- Las reglas de Session se aplican, y su valor se usa como `{{variable}}` en Repeater,
+  Intruder, Collections y Macros.
+- Se capturan los POST y PUT a URLs como `/avatar.svg`.
+
+## Mejoras
+
+- Lo que envían Repeater, Intruder, Collections, Macros y MCP queda en el historial con
+  su origen (`source:repeater`), incluido cada salto de un redirect.
+- Columnas de tipo, tamaño, duración y origen; etiquetas y notas por request, con las
+  teclas `S`, `T` y `N` y los filtros `tag:` y `note:`.
+- El historial y el visor WebSocket en vivo piden solo lo nuevo.
+- Búsqueda por texto o regex, y envío del texto seleccionado a otras herramientas.
+- El HTML se dibuja como en un navegador, sin ejecutarlo.
 
 ## Al actualizar
 
-- Si el backend anterior sigue en marcha, cierra la app nueva y vuelve a abrirla para
-  que arranque el actualizado.
+- La app sustituye el contenedor de la versión anterior. Los proyectos se conservan.
+- **Los scripts que llaman a la API necesitan el token**: cabecera `X-Blackwire-Token`
+  con el contenido de `api-token`, en la carpeta de ajustes de la app.
 - Requiere Docker. El `.dmg` y el `.pkg` son para Apple Silicon y no están firmados;
   los instaladores de Windows tampoco.
 

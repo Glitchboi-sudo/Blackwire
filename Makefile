@@ -7,7 +7,7 @@
 VENV      := venv
 PY        := $(VENV)/bin/python
 PIP       := $(VENV)/bin/pip
-HOST      ?= 0.0.0.0
+HOST      ?= 127.0.0.1
 PORT      ?= 5000
 MITM_CERT := $(HOME)/.mitmproxy/mitmproxy-ca-cert.pem
 

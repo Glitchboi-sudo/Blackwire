@@ -6,7 +6,9 @@ services:
     container_name: blackwire
 
     ports:
-      - "5000:5000"
+      # La API da acceso a todo el historial: solo este equipo. El proxy sí queda
+      # abierto para capturar móviles y otros dispositivos.
+      - "${BLACKWIRE_API_BIND:-127.0.0.1}:5000:5000"
       - "8080:8080"
 
     volumes:
@@ -17,6 +19,7 @@ services:
     environment:
       - PYTHONUNBUFFERED=1
       - BLACKWIRE_DATA=/data/projects
+      - BLACKWIRE_TOKEN=${BLACKWIRE_TOKEN:-}
 
     dns:
       - 8.8.8.8
@@ -25,7 +28,7 @@ services:
     restart: unless-stopped
 
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:5000/api/proxy/status"]
+      test: ["CMD", "curl", "-f", "http://localhost:5000/"]
       interval: 30s
       timeout: 10s
       retries: 3

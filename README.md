@@ -198,6 +198,17 @@ make cert
 
 **La app de escritorio no conecta:** asegúrate de que el backend esté arriba
 (`make start`) y responda en `http://localhost:5000`.
+
+**Un script o skill recibe `401` de la API:** desde la v2.5.1 la API de la app
+instalada solo escucha en `127.0.0.1` y pide un token, que la app guarda junto a sus
+ajustes (en Linux, `~/.config/blackwire/api-token`):
+
+```bash
+curl -H "X-Blackwire-Token: $(cat ~/.config/blackwire/api-token)" \
+  http://127.0.0.1:5000/api/requests?limit=5
+```
+
+`BLACKWIRE_API_BIND=0.0.0.0` vuelve a publicar la API en la red (sigue pidiendo token).
 ---
 
 ## Créditos
