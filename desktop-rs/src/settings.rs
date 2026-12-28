@@ -67,12 +67,16 @@ impl Default for Settings {
     }
 }
 
-fn default_path() -> Option<PathBuf> {
+pub fn config_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("BLACKWIRE_CONFIG_DIR") {
-        return Some(PathBuf::from(dir).join("desktop.json"));
+        return Some(PathBuf::from(dir));
     }
     directories::ProjectDirs::from("com", "blackwire", "blackwire")
-        .map(|d| d.config_dir().join("desktop.json"))
+        .map(|d| d.config_dir().to_path_buf())
+}
+
+fn default_path() -> Option<PathBuf> {
+    config_dir().map(|d| d.join("desktop.json"))
 }
 
 impl Settings {

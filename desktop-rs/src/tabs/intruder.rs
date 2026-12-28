@@ -333,6 +333,7 @@ impl IntruderTab {
             "timeout": self.pool.timeout_secs,
             "maxRetries": self.pool.max_retries,
             "followRedirects": self.pool.follow_redirects,
+            "record": self.pool.record,
         })
     }
 
@@ -839,6 +840,8 @@ impl IntruderTab {
             ui.add(egui::DragValue::new(&mut pool.max_retries).range(0..=10));
         });
         ui.checkbox(&mut pool.follow_redirects, "Seguir redirects");
+        ui.checkbox(&mut pool.record, "Guardar en el historial")
+            .on_hover_text("Con miles de requests conviene quitarlo: el proyecto crece");
         ui.separator();
         ui.strong("Preview");
         ui.label(self.preview());
@@ -1158,6 +1161,7 @@ fn pool_from_json(c: &Value) -> PoolConfig {
             .as_u64()
             .map_or(d.max_retries, |n| n.min(10) as u32),
         follow_redirects: c["followRedirects"].as_bool().unwrap_or(d.follow_redirects),
+        record: c["record"].as_bool().unwrap_or(d.record),
     }
 }
 

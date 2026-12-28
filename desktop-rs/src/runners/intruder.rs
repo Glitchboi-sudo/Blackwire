@@ -526,6 +526,8 @@ pub struct PoolConfig {
     pub timeout_secs: u64,
     pub max_retries: u32,
     pub follow_redirects: bool,
+    /// Guardar cada request en el historial.
+    pub record: bool,
 }
 
 impl Default for PoolConfig {
@@ -539,6 +541,7 @@ impl Default for PoolConfig {
             timeout_secs: 30,
             max_retries: 0,
             follow_redirects: true,
+            record: true,
         }
     }
 }
@@ -708,6 +711,8 @@ async fn send_one(
         "headers": request.headers,
         "body": request.body,
         "follow_redirects": pool.follow_redirects,
+        "source": "intruder",
+        "record": pool.record,
     });
     let timeout = Duration::from_secs(pool.timeout_secs.max(1));
     let mut attempt = 0;

@@ -504,6 +504,8 @@ struct Layout {
     steps: f32,
 }
 
+/// Refresco de los valores de sesión mientras se ven.
+const LIVE_VARS_EVERY: Duration = Duration::from_secs(2);
 const LAYOUT: Layout = Layout { list: 0.24, steps: 0.38 };
 /// Cuánto se espera al request pedido con "Añadir request actual".
 const ADD_WAIT: Duration = Duration::from_secs(60);
@@ -543,6 +545,10 @@ pub struct CollectionsTab {
     rules: Vec<SessionRule>,
     rules_rx: Option<Rx<Vec<SessionRule>>>,
     rules_table: ListTable,
+    /// Valores que las reglas han extraído hasta ahora.
+    live_vars: Map<String, Value>,
+    live_vars_rx: Option<Rx<Map<String, Value>>>,
+    live_vars_at: Option<Instant>,
     form: RuleForm,
 
     ops: Vec<(Op, Rx<Value>)>,
@@ -577,6 +583,9 @@ impl CollectionsTab {
             rules: Vec::new(),
             rules_rx: None,
             rules_table: ListTable::default(),
+            live_vars: Map::new(),
+            live_vars_rx: None,
+            live_vars_at: None,
             form: RuleForm::default(),
             ops: Vec::new(),
             dialog: Dialog::None,
@@ -619,6 +628,24 @@ impl CollectionsTab {
         self.rules_rx = Some(rx);
         fetch(&ctx.cmd, tx, |api| {
             Box::pin(async move { api.get("/api/session/rules").await })
+        });
+    }
+
+    /// Refresca los valores mientras se ve la página Session.
+    fn poll_live_vars(&mut self, ui: &egui::Ui, ctx: &AppCtx) {
+        if let Some(Ok(vars)) = take(&mut self.live_vars_rx) {
+            self.live_vars = vars;
+        }
+        ui.ctx().request_repaint_after(LIVE_VARS_EVERY);
+        let due = self.live_vars_at.is_none_or(|t| t.elapsed() >= LIVE_VARS_EVERY);
+        if !due || self.live_vars_rx.is_some() {
+            return;
+        }
+        self.live_vars_at = Some(Instant::now());
+        let (tx, rx) = channel();
+        self.live_vars_rx = Some(rx);
+        fetch(&ctx.cmd, tx, |api| {
+            Box::pin(async move { api.get("/api/session/variables").await })
         });
     }
 
@@ -1322,6 +1349,7 @@ impl CollectionsTab {
     // --- UI: Session ---
 
     fn ui_session(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
+        self.poll_live_vars(ui, ctx);
         self.ui_rule_form(ui, ctx);
         ui.separator();
         let picked = self.rules_table.selected.and_then(|i| self.rules.get(i)).cloned();
@@ -1345,7 +1373,17 @@ impl CollectionsTab {
             }
             ui.weak(format!("{} regla(s)", self.rules.len()));
         });
-        let rows: Vec<_> = self.rules.iter().map(rule_row).collect();
+        let rows: Vec<_> = self
+            .rules
+            .iter()
+            .map(|r| {
+                let value = self.live_vars.get(&r.variable).map(var_text);
+                let value = shorten(&value.unwrap_or_else(|| "—".into()), 60);
+                let mut row = rule_row(r);
+                row.push(RichText::new(value).monospace());
+                row
+            })
+            .collect();
         let columns = [
             ("Nombre", 150.0),
             ("Cuándo", 80.0),
@@ -1354,6 +1392,7 @@ impl CollectionsTab {
             ("Grupo", 60.0),
             ("Variable", 120.0),
             ("Activa", 60.0),
+            ("Valor actual", 160.0),
         ];
         if let Some(i) = self.rules_table.show(ui, "session_rules", &columns, &rows) {
             toggle = self.rules.get(i).filter(|_| idle).cloned();
@@ -1369,7 +1408,8 @@ impl CollectionsTab {
 
     fn ui_rule_form(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
         ui.strong("Nueva regla de extracción");
-        ui.weak("El backend guarda y exporta estas reglas, pero aún no las aplica.");
+        ui.weak("Se aplican al tráfico en scope y a lo que envían las herramientas. Usa el \
+             valor como {{variable}} en Repeater, Intruder, Collections y Macros.");
         let field = |ui: &mut egui::Ui, text: &mut String, hint: &str| {
             ui.add(
                 egui::TextEdit::singleline(text).hint_text(hint).desired_width(300.0),

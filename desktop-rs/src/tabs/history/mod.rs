@@ -6,6 +6,7 @@ pub mod sitemap;
 pub mod websocket;
 
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -46,6 +47,7 @@ const BUILTIN_PRESETS: &[(&str, &str)] = &[
     ("GET requests", "req.method.eq:\"GET\""),
     ("POST requests", "req.method.eq:\"POST\""),
     ("Successful (2xx)", "resp.code.gte:200 AND resp.code.lt:300"),
+    ("Only proxy traffic", "req.source.eq:proxy"),
     ("Redirects (3xx)", "resp.code.gte:300 AND resp.code.lt:400"),
 ];
 
@@ -59,6 +61,8 @@ const FILTER_EXAMPLES: &[(&str, &str)] = &[
     ("status:200 password", "una condición y un texto"),
     ("path:/api OR ext:json", "una u otra"),
     ("size>100k NOT ext:js", "respuestas grandes que no sean JS"),
+    ("source:repeater", "lo enviado por una herramienta (intruder, mcp…)"),
+    ("tag:idor", "lo que etiquetaste (note: busca en las notas)"),
     ("resp:error", "solo en la respuesta (req: en la petición)"),
 ];
 
@@ -90,6 +94,7 @@ pub enum RowAction {
     Render,
     Replay,
     ToggleSave,
+    Annotate,
     Delete,
 }
 
@@ -111,7 +116,11 @@ const ROW_MENU: &[(&str, RowAction)] = &[
 fn row_menu(ui: &mut egui::Ui, row: &RequestSummary) -> Option<RowAction> {
     let mut picked = None;
     let save = if row.saved { "★ Quitar de guardados" } else { "☆ Guardar" };
-    let tail = [(save, RowAction::ToggleSave), ("Eliminar request", RowAction::Delete)];
+    let tail = [
+        (save, RowAction::ToggleSave),
+        ("Etiquetas y nota…", RowAction::Annotate),
+        ("Eliminar request", RowAction::Delete),
+    ];
     for (label, action) in ROW_MENU.iter().chain(&tail) {
         if *action == RowAction::ToggleSave {
             ui.separator();
@@ -174,6 +183,10 @@ enum Column {
     Method,
     Status,
     Url,
+    Mime,
+    Size,
+    Duration,
+    Source,
     Time,
 }
 
@@ -182,6 +195,10 @@ const COLUMNS: &[(Column, &str)] = &[
     (Column::Method, "Method"),
     (Column::Status, "Status"),
     (Column::Url, "URL"),
+    (Column::Mime, "Tipo"),
+    (Column::Size, "Tamaño"),
+    (Column::Duration, "ms"),
+    (Column::Source, "Origen"),
     (Column::Time, "Hora"),
 ];
 
@@ -192,6 +209,10 @@ fn sort_rows(rows: &mut [RequestSummary], column: Column, ascending: bool) {
             Column::Method => a.method.cmp(&b.method),
             Column::Status => a.response_status.cmp(&b.response_status),
             Column::Url => a.url.to_lowercase().cmp(&b.url.to_lowercase()),
+            Column::Mime => a.mime.cmp(&b.mime),
+            Column::Size => a.response_size.cmp(&b.response_size),
+            Column::Duration => a.duration_ms.cmp(&b.duration_ms),
+            Column::Source => a.source.cmp(&b.source),
             Column::Time => a.timestamp.cmp(&b.timestamp),
         }
     };
@@ -212,6 +233,14 @@ enum Dialog {
     None,
     ConfirmClear,
     SavePreset { name: String, ast: Value },
+    /// Etiquetas separadas por comas y nota de un request.
+    Annotate { id: i64, tags: String, notes: String, focus: Option<Field> },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Tags,
+    Notes,
 }
 
 pub struct HistoryTab {
@@ -237,6 +266,12 @@ pub struct HistoryTab {
     total_pages: i64,
     error: Option<String>,
     search_rx: Option<Receiver<Result<SearchResponse, String>>>,
+    /// Última búsqueda completa: el historial en vivo la repite solo para lo nuevo.
+    applied: Option<Value>,
+    /// La búsqueda en curso es una de esas.
+    live: bool,
+    /// Último id que ya cubre `rows`.
+    last_id: i64,
     last_search: Instant,
     dirty_at: Option<Instant>,
     refresh: Refresh,
@@ -260,6 +295,8 @@ pub struct HistoryTab {
 
     /// Acciones en curso, cada una con su respuesta: pueden solaparse.
     actions: Vec<(SendAction, Receiver<Result<RequestDetail, String>>)>,
+    /// Tickets pedidos para abrir páginas en el navegador.
+    tickets: Vec<Receiver<Result<Value, String>>>,
     /// Resultado de guardar/eliminar/limpiar y de los presets.
     changes: (Sender<Result<Value, String>>, Receiver<Result<Value, String>>),
 }
@@ -285,6 +322,9 @@ impl HistoryTab {
             total_pages: 1,
             error: None,
             search_rx: None,
+            applied: None,
+            live: false,
+            last_id: 0,
             last_search: Instant::now(),
             dirty_at: None,
             refresh: Refresh::None,
@@ -304,6 +344,7 @@ impl HistoryTab {
             req_view: BodyView::new(),
             resp_view: BodyView::new(),
             actions: Vec::new(),
+            tickets: Vec::new(),
             changes: channel(),
         }
     }
@@ -366,8 +407,22 @@ impl HistoryTab {
             "saved_only": self.saved_only,
             "in_scope_only": self.scope_only,
         });
-        self.refresh = Refresh::None;
         self.dirty_at = None;
+        self.live = false;
+        self.applied = Some(body.clone());
+        self.send_search(ctx, body);
+    }
+
+    /// Pide solo lo que llegó después de la última búsqueda, con su mismo filtro.
+    fn search_live(&mut self, ctx: &AppCtx) {
+        let Some(mut body) = self.applied.clone() else { return self.search(ctx) };
+        body["after_id"] = json!(self.last_id);
+        self.live = true;
+        self.send_search(ctx, body);
+    }
+
+    fn send_search(&mut self, ctx: &AppCtx, body: Value) {
+        self.refresh = Refresh::None;
         self.last_search = Instant::now();
         let (tx, rx) = channel();
         self.search_rx = Some(rx);
@@ -439,10 +494,15 @@ impl HistoryTab {
             RowAction::Render | RowAction::Replay => {
                 let what =
                     if action == RowAction::Render { "render" } else { "replay" };
-                let base = crate::api::base_url();
-                let url = format!("{base}/api/requests/{id}/{what}");
-                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                let body = json!({ "path": format!("/api/requests/{id}/{what}") });
+                let (tx, rx) = channel();
+                self.tickets.push(rx);
+                // El navegador no tiene el token: entra con un ticket temporal.
+                fetch(&ctx.cmd, tx, move |api| {
+                    Box::pin(async move { api.post("/api/tickets", &body).await })
+                });
             }
+            RowAction::Annotate => self.annotate(id, Field::Tags),
             RowAction::ToggleSave => self.change(ctx, move |api| {
                 Box::pin(async move {
                     api.put(&format!("/api/requests/{id}/save"), &json!({})).await
@@ -462,7 +522,31 @@ impl HistoryTab {
         }
     }
 
+    fn annotate(&mut self, id: i64, field: Field) {
+        if let Some(r) = self.rows.iter().find(|r| r.id == id) {
+            self.dialog = Dialog::Annotate {
+                id,
+                tags: r.tags.join(", "),
+                notes: r.notes.clone(),
+                focus: Some(field),
+            };
+        }
+    }
+
     fn drain(&mut self, ctx: &AppCtx) {
+        self.tickets.retain(|rx| match rx.try_recv() {
+            Ok(Ok(v)) => {
+                let path = v["url"].as_str().unwrap_or_default();
+                let url = format!("{}{path}", crate::api::base_url());
+                ctx.send_action(TabAction::OpenUrl(url));
+                false
+            }
+            Ok(Err(e)) => {
+                ctx.notify(format!("Error: {e}"));
+                false
+            }
+            Err(e) => e == std::sync::mpsc::TryRecvError::Empty,
+        });
         if let Some(res) = take(&mut self.search_rx) {
             self.on_search(ctx, res);
         }
@@ -509,13 +593,52 @@ impl HistoryTab {
             Ok(resp) => resp,
         };
         self.error = None;
+        if self.live {
+            return self.on_live(ctx, resp);
+        }
+        self.last_id = resp.last_id;
         self.total = resp.total;
         self.total_pages = resp.total_pages.max(1);
         self.page = resp.page.max(1);
         self.rows = resp.requests;
         sort_rows(&mut self.rows, self.sort.0, self.sort.1);
         self.revision += 1;
-        // Conservar la selección si sigue en la lista; si no, la primera fila.
+        self.keep_selection(ctx);
+    }
+
+    /// Añade lo nuevo a la primera página sin volver a cargarla.
+    fn on_live(&mut self, ctx: &AppCtx, resp: SearchResponse) {
+        // Más nuevas de las que caben, o un historial que se ha vaciado.
+        if resp.total > self.page_size || resp.last_id < self.last_id {
+            self.refresh = Refresh::Forced;
+            return;
+        }
+        let since = self.last_id;
+        self.last_id = resp.last_id;
+        let known: HashSet<i64> = self.rows.iter().map(|r| r.id).collect();
+        let new = resp.requests.into_iter();
+        let new: Vec<_> =
+            new.filter(|r| r.id > since && !known.contains(&r.id)).collect();
+        if new.is_empty() {
+            return;
+        }
+        // Una fila puede llegar tras leer `last_id`: no contarla dos veces.
+        self.last_id = new.iter().map(|r| r.id).fold(self.last_id, i64::max);
+        self.total += new.len() as i64;
+        self.total_pages = (self.total.saturating_sub(1) / self.page_size + 1).max(1);
+        self.rows.extend(new);
+        let limit = usize::try_from(self.page_size).unwrap_or(usize::MAX);
+        if self.rows.len() > limit {
+            sort_rows(&mut self.rows, Column::Id, false);
+            self.rows.truncate(limit);
+        }
+        sort_rows(&mut self.rows, self.sort.0, self.sort.1);
+        self.revision += 1;
+        self.keep_selection(ctx);
+    }
+
+    /// Conserva la selección si sigue en la lista; si no, la primera fila.
+    fn keep_selection(&mut self, ctx: &AppCtx) {
         if !self.rows.iter().any(|r| Some(r.id) == self.selected_id) {
             if let Some(id) = self.rows.first().map(|r| r.id) {
                 self.select(ctx, id);
@@ -645,7 +768,8 @@ impl HistoryTab {
                     ui.end_row();
                 }
             });
-            ui.weak("Campos: method host path query ext port tls status size req resp");
+            ui.weak("Campos: method host path query ext port tls status size req resp \
+                 source tag note");
         });
         menu.response.on_hover_text("Ejemplos de filtros");
         if let Some(q) = apply {
@@ -739,14 +863,26 @@ impl HistoryTab {
         }
     }
 
-    /// Flechas arriba/abajo cuando ningún campo tiene el foco.
-    fn arrow_keys(&mut self, ui: &egui::Ui, ctx: &AppCtx) {
-        if self.rows.is_empty() || ui.memory(|m| m.focused().is_some()) {
+    /// Flechas y S/T/N cuando ningún campo tiene el foco.
+    fn table_keys(&mut self, ui: &egui::Ui, ctx: &AppCtx) {
+        let busy = ui.memory(|m| m.focused().is_some())
+            || !matches!(self.dialog, Dialog::None);
+        if self.rows.is_empty() || busy {
             return;
         }
         let (up, down) = ui.input(|i| {
             (i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::ArrowDown))
         });
+        let letter = |key| ui.input(|i| i.modifiers.is_none() && i.key_pressed(key));
+        if let Some(id) = self.selected_id {
+            if letter(egui::Key::S) {
+                self.row_action(ui, ctx, id, RowAction::ToggleSave);
+            } else if letter(egui::Key::T) {
+                self.annotate(id, Field::Tags);
+            } else if letter(egui::Key::N) {
+                self.annotate(id, Field::Notes);
+            }
+        }
         if up == down {
             return;
         }
@@ -778,7 +914,7 @@ impl HistoryTab {
     }
 
     fn table(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
-        self.arrow_keys(ui, ctx);
+        self.table_keys(ui, ctx);
         if self.rows.is_empty() {
             self.empty_message(ui);
             return;
@@ -801,6 +937,10 @@ impl HistoryTab {
             .column(Col::initial(75.0).at_least(50.0).resizable(true))
             .column(Col::initial(60.0).at_least(45.0).resizable(true))
             .column(Col::remainder().at_least(150.0).clip(true))
+            .column(Col::initial(90.0).at_least(40.0).resizable(true).clip(true))
+            .column(Col::initial(70.0).at_least(40.0).resizable(true))
+            .column(Col::initial(50.0).at_least(30.0).resizable(true))
+            .column(Col::initial(70.0).at_least(40.0).resizable(true).clip(true))
             .column(Col::exact(75.0))
             .auto_shrink([false, false])
             .min_scrolled_height(0.0);
@@ -832,18 +972,33 @@ impl HistoryTab {
                     let r = &rows[row.index()];
                     row.set_selected(selected == Some(r.id));
                     row.col(|ui| {
-                        ui.weak(format!("{}{}", r.id, if r.saved { " ★" } else { "" }));
+                        let star = if r.saved { " ★" } else { "" };
+                        let note = if r.notes.is_empty() { "" } else { " ✎" };
+                        let label = ui.weak(format!("{}{star}{note}", r.id));
+                        if !r.notes.is_empty() {
+                            label.on_hover_text(&r.notes);
+                        }
                     });
                     row.col(|ui| method_label(ui, &r.method));
                     row.col(|ui| status_badge(ui, r.response_status));
                     row.col(|ui| {
+                        for tag in &r.tags {
+                            let accent = crate::theme::current().accent;
+                            ui.label(egui::RichText::new(tag).small().color(accent));
+                        }
                         let text = egui::RichText::new(&r.url).monospace();
                         let text = if r.in_scope { text } else { text.weak() };
                         ui.add(egui::Label::new(text).truncate());
                     });
-                    row.col(|ui| {
-                        ui.weak(fmt_time(&r.timestamp));
-                    });
+                    let mime = r.mime.as_deref().map(short_mime).unwrap_or_default();
+                    let size = r.response_size.map(fmt_size).unwrap_or_default();
+                    let ms = r.duration_ms.map(|n| n.to_string()).unwrap_or_default();
+                    let time = fmt_time(&r.timestamp);
+                    for text in [mime, &size, &ms, &r.source, &time] {
+                        row.col(|ui| {
+                            ui.weak(text);
+                        });
+                    }
                     let resp = row.response();
                     if resp.clicked() {
                         clicked = Some(r.id);
@@ -942,6 +1097,7 @@ impl HistoryTab {
             Dialog::None => return,
             Dialog::ConfirmClear => "Limpiar historial",
             Dialog::SavePreset { .. } => "Guardar preset",
+            Dialog::Annotate { .. } => "Etiquetas y nota",
         };
         egui::Modal::new(egui::Id::new("history_dialog")).show(ui.ctx(), |ui| {
             ui.heading(title);
@@ -950,6 +1106,22 @@ impl HistoryTab {
                     ui.label("Nombre del preset:");
                     ui.text_edit_singleline(name).request_focus();
                     accept |= ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    "Guardar"
+                }
+                Dialog::Annotate { tags, notes, focus, .. } => {
+                    ui.label("Etiquetas, separadas por comas:");
+                    let tags = ui.text_edit_singleline(tags);
+                    accept |= tags.lost_focus()
+                        && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    ui.label("Nota (Ctrl+Enter guarda):");
+                    let notes = ui.text_edit_multiline(notes);
+                    accept |= ui
+                        .input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter));
+                    match focus.take() {
+                        Some(Field::Tags) => tags.request_focus(),
+                        Some(Field::Notes) => notes.request_focus(),
+                        None => {}
+                    }
                     "Guardar"
                 }
                 _ => {
@@ -983,6 +1155,15 @@ impl HistoryTab {
                 self.change(ctx, |api| {
                     Box::pin(async move {
                         api.delete("/api/requests?keep_saved=true").await
+                    })
+                });
+            }
+            Dialog::Annotate { id, tags, notes, .. } => {
+                let tags: Vec<&str> = tags.split(',').map(str::trim).collect();
+                let body = json!({ "tags": tags, "notes": notes.trim() });
+                self.change(ctx, move |api| {
+                    Box::pin(async move {
+                        api.put(&format!("/api/requests/{id}/annotate"), &body).await
                     })
                 });
             }
@@ -1067,8 +1248,10 @@ impl Tab for HistoryTab {
         // evento descartaría la respuesta anterior y la tabla no avanzaría.
         if (live || self.refresh == Refresh::Forced) && self.search_rx.is_none() {
             let wait = LIVE_INTERVAL.saturating_sub(self.last_search.elapsed());
-            if self.refresh == Refresh::Forced || wait.is_zero() {
+            if self.refresh == Refresh::Forced {
                 self.search(ctx);
+            } else if wait.is_zero() {
+                self.search_live(ctx);
             } else {
                 ui.ctx().request_repaint_after(wait);
             }
@@ -1125,6 +1308,11 @@ fn exec_action(ctx: &AppCtx, action: SendAction, d: &RequestDetail) {
     });
 }
 
+/// `json` en vez de `application/json`.
+fn short_mime(mime: &str) -> &str {
+    mime.split_once('/').map_or(mime, |(_, kind)| kind)
+}
+
 /// `HH:MM:SS` de una marca ISO.
 fn fmt_time(ts: &str) -> String {
     ts.split_once('T').map_or(ts, |(_, t)| t).chars().take(8).collect()
@@ -1141,6 +1329,7 @@ fn fmt_size(n: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bridge::UiCommand;
 
     #[test]
     fn detail_keeps_header_order_and_truncation() {
@@ -1188,6 +1377,108 @@ mod tests {
         tab.request_refresh();
         tab.on_ws(&msg("http"));
         assert!(tab.refresh == Refresh::Forced);
+    }
+
+    fn context() -> (AppCtx, tokio::sync::mpsc::UnboundedReceiver<UiCommand>) {
+        let (cmd, rx) = tokio::sync::mpsc::unbounded_channel();
+        let ctx = AppCtx {
+            cmd,
+            proxy: None,
+            ws_connected: true,
+            sse_connected: true,
+            current_request: None,
+            current_project: Some("p".into()),
+            refresh_projects: Default::default(),
+            refresh_history: Default::default(),
+            actions: Default::default(),
+        };
+        (ctx, rx)
+    }
+
+    fn found(ids: &[i64], total: i64, last_id: i64) -> SearchResponse {
+        let row = |id: &i64| RequestSummary { id: *id, ..Default::default() };
+        let requests = ids.iter().map(row).collect();
+        SearchResponse { requests, total, last_id, page: 1, ..Default::default() }
+    }
+
+    fn ids(tab: &HistoryTab) -> Vec<i64> {
+        tab.rows.iter().map(|r| r.id).collect()
+    }
+
+    #[test]
+    fn live_rows_are_added_without_reloading() {
+        let (ctx, _rx) = context();
+        let mut tab = HistoryTab::new();
+        tab.page_size = 3;
+        tab.on_search(&ctx, Ok(found(&[3, 2], 2, 3)));
+        tab.selected_id = Some(2);
+        tab.live = true;
+        // La 3 se repite: entró mientras se hacía la búsqueda anterior.
+        tab.on_search(&ctx, Ok(found(&[4, 3], 2, 4)));
+        assert_eq!((ids(&tab), tab.total), (vec![4, 3, 2], 3));
+        tab.on_search(&ctx, Ok(found(&[5], 1, 5)));
+        assert_eq!((ids(&tab), tab.total, tab.total_pages), (vec![5, 4, 3], 4, 2));
+        // La seleccionada salió de la página.
+        assert_eq!(tab.selected_id, Some(5));
+        // Sin coincidencias también avanza: no se vuelve a mirar lo mismo.
+        tab.on_search(&ctx, Ok(found(&[], 0, 90)));
+        assert_eq!((tab.last_id, tab.rows.len()), (90, 3));
+        assert!(tab.refresh == Refresh::None);
+    }
+
+    #[test]
+    fn a_burst_or_a_cleared_history_reloads_everything() {
+        let (ctx, _rx) = context();
+        for (total, last_id) in [(4, 50), (0, 0)] {
+            let mut tab = HistoryTab::new();
+            tab.page_size = 3;
+            tab.on_search(&ctx, Ok(found(&[9], 1, 9)));
+            tab.live = true;
+            tab.on_search(&ctx, Ok(found(&[], total, last_id)));
+            assert!(tab.refresh == Refresh::Forced);
+        }
+    }
+
+    #[test]
+    fn live_search_keeps_the_applied_filter() {
+        let (ctx, _rx) = context();
+        let mut tab = HistoryTab::new();
+        tab.query = "status:200".into();
+        tab.search(&ctx);
+        let applied = tab.applied.clone();
+        // A medio escribir: aún no se ha buscado.
+        tab.query = "status:404".into();
+        tab.search_live(&ctx);
+        assert!(tab.live && tab.applied == applied);
+        tab.search(&ctx);
+        assert!(!tab.live && tab.applied != applied);
+    }
+
+    #[test]
+    fn triage_keys_work_only_outside_text_fields() {
+        let (ctx, _rx) = context();
+        let egui = egui::Context::default();
+        let mut tab = HistoryTab::new();
+        tab.on_search(&ctx, Ok(found(&[7], 1, 7)));
+        let press = |tab: &mut HistoryTab, key| {
+            let event = egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let input = egui::RawInput { events: vec![event], ..Default::default() };
+            egui.run_ui(input, |ui| tab.ui_http(ui, &ctx)).drop_without_applying_deltas();
+        };
+        press(&mut tab, egui::Key::N);
+        assert!(matches!(tab.dialog, Dialog::Annotate { id: 7, .. }));
+        press(&mut tab, egui::Key::Escape);
+        assert!(matches!(tab.dialog, Dialog::None));
+        tab.focus_filter = true;
+        press(&mut tab, egui::Key::F1);
+        press(&mut tab, egui::Key::T);
+        assert!(matches!(tab.dialog, Dialog::None));
     }
 
     #[test]

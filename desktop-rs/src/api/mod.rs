@@ -82,7 +82,13 @@ impl ApiClient {
     /// `timeout` aplica a los helpers (`get`, `post`…), no a [`Self::raw`],
     /// que se usa para el stream SSE y las exportaciones grandes.
     pub fn with_timeout(base: impl Into<String>, timeout: Duration) -> Self {
+        let base = base.into().trim_end_matches('/').to_string();
+        let mut headers = reqwest::header::HeaderMap::new();
+        if let Some(Ok(token)) = crate::token::for_url(&base).map(str::parse) {
+            headers.insert(crate::token::HEADER, token);
+        }
         let http = reqwest::Client::builder()
+            .default_headers(headers)
             .gzip(true)
             .connect_timeout(Duration::from_secs(5))
             // El backend es local: no pasar por HTTP_PROXY del entorno (que
@@ -90,15 +96,22 @@ impl ApiClient {
             .no_proxy()
             .build()
             .expect("reqwest client");
-        Self { http, base: base.into().trim_end_matches('/').to_string(), timeout }
+        Self { http, base, timeout }
     }
 
     pub fn base(&self) -> &str {
         &self.base
     }
 
-    pub fn ws_url(&self) -> String {
-        format!("{}/ws", self.base.replacen("http", "ws", 1))
+    /// Petición de apertura del WebSocket, con el token.
+    pub fn ws_request(&self) -> anyhow::Result<tokio_tungstenite::tungstenite::handshake::client::Request> {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+        let url = format!("{}/ws", self.base.replacen("http", "ws", 1));
+        let mut request = url.into_client_request()?;
+        if let Some(token) = crate::token::for_url(&self.base) {
+            request.headers_mut().insert(crate::token::HEADER, token.parse()?);
+        }
+        Ok(request)
     }
 
     pub fn raw(&self) -> &reqwest::Client {

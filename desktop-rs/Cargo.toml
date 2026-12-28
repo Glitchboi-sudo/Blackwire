@@ -1,6 +1,6 @@
 [package]
 name = "blackwire-desktop"
-version = "2.5.0"
+version = "2.5.1"
 edition = "2024"
 description = "Blackwire: native HTTP/HTTPS intercepting proxy UI"
 license = "AGPL-3.0-only"
@@ -15,6 +15,7 @@ egui = "0.36.2"
 egui_extras = "0.36.2"
 fancy-regex = "0.16"
 futures-util = "0.3.34"
+getrandom = "0.4"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 quick-xml = "0.43.0"
 regex = "1.13.1"

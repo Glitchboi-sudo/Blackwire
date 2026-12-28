@@ -85,6 +85,16 @@ pub struct RequestSummary {
     pub saved: bool,
     #[serde(default)]
     pub in_scope: bool,
+    /// `proxy` o la herramienta que lo envió.
+    #[serde(default)]
+    pub source: String,
+    pub duration_ms: Option<i64>,
+    pub response_size: Option<i64>,
+    pub mime: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub notes: String,
 }
 
 /// Respuesta paginada de POST /api/requests/search.
@@ -98,6 +108,9 @@ pub struct SearchResponse {
     pub page: i64,
     #[serde(default)]
     pub total_pages: i64,
+    /// Último id del historial al buscar, coincida o no con el filtro.
+    #[serde(default)]
+    pub last_id: i64,
     /// El backend responde 200 con `error` si no puede compilar el filtro.
     pub error: Option<String>,
 }

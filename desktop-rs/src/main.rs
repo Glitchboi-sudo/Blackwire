@@ -22,6 +22,7 @@ mod runtime;
 mod settings;
 mod tabs;
 mod theme;
+mod token;
 mod widgets;
 
 use std::process::ExitCode;
@@ -33,7 +34,8 @@ const USAGE: &str = "Usage: blackwire-desktop [--mcp | --selftest | --version | 
   --version    print the version
 
 Environment: BLACKWIRE_BASE_URL, BLACKWIRE_CONFIG_DIR, BLACKWIRE_BACKEND_MODE,
-BLACKWIRE_BACKEND_DIR, BLACKWIRE_BACKEND_CMD, BLACKWIRE_START_TAB";
+BLACKWIRE_BACKEND_DIR, BLACKWIRE_BACKEND_CMD, BLACKWIRE_START_TAB,
+BLACKWIRE_TOKEN";
 
 fn main() -> ExitCode {
     let arg = std::env::args().nth(1);

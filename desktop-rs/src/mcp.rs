@@ -18,8 +18,8 @@ use crate::runtime::{Runtime, mcp_lock_path};
 const PROTOCOLS: [&str; 4] = ["2025-06-18", "2025-03-26", "2024-11-05", "2025-11-25"];
 const INSTRUCTIONS: &str = "Tools to drive Blackwire, a Burp-Suite-like HTTP/HTTPS \
 intercepting proxy. Use list_recent_requests / search_requests to find traffic, \
-get_request to inspect one, and send_request to replay/modify a request through the \
-proxy (Repeater). Intercepted traffic may contain live secrets — handle with care. If \
+get_request to inspect one, and send_request to replay/modify a request \
+(Repeater). Intercepted traffic may contain live secrets — handle with care. If \
 a tool reports the MCP gate is disabled, ask the user to enable it in the Blackwire \
 app (status bar → MCP → Enable).";
 const GATE_CLOSED: &str = "Blackwire MCP is disabled. Enable it in the Blackwire app \
@@ -75,8 +75,9 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "send_request",
-            "Send a raw HTTP request through the Blackwire proxy (Repeater). This is \
-             a powerful write action: it issues a real network request. Returns \
+            "Send an HTTP request (Repeater). This is a powerful write action: it \
+             issues a real network request, recorded in the history with source \
+             'mcp'. {{name}} placeholders use the session variables. Returns \
              {status_code, headers, body, elapsed, size, ...} or {error}.",
             schema(
                 json!({"method": {"type": "string"}, "url": {"type": "string"},
@@ -234,7 +235,8 @@ impl Server {
                 let body = json!({"method": method, "url": url,
                                   "headers": headers.cloned().unwrap_or(json!({})),
                                   "body": text("body"),
-                                  "follow_redirects": flag("follow_redirects", false)});
+                                  "follow_redirects": flag("follow_redirects", false),
+                                  "source": "mcp"});
                 let res = self
                     .post("/api/repeater/send-raw", &body)
                     .await

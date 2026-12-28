@@ -101,7 +101,9 @@ Esta guía nombra los menús y botones en español; el idioma se elige en *View 
 | `Ctrl+Enter` | Enviar (en el Repeater) |
 | `Ctrl+Shift+P` | Ir al historial HTTP |
 
-Son los valores de fábrica: todos menos `Ctrl+Enter` se cambian en **Ayuda → Atajos de teclado…**.
+En el historial, con una fila seleccionada y fuera de un campo de texto: `S` la guarda, `T` edita sus etiquetas, `N` su nota y las flechas cambian de fila. Filtra después con `tag:idor`, `note:texto` o `source:repeater`.
+
+Son los valores de fábrica: todos los de la tabla menos `Ctrl+Enter` se cambian en **Ayuda → Atajos de teclado…**.
 "#;
 
 const QUICKSTART_MD: &str = r#"# Primeros pasos
@@ -230,7 +232,7 @@ Ejemplo: Login extrae `$.token` → `{{auth_token}}`, y el siguiente request lo 
 
 ## Session Rules
 
-En la página **Session**. Automatiza la extracción de valores desde responses (o requests) mediante regex. Configura *When* (`response`/`request`), *Target* (`body`/`headers`), el patrón regex con grupo de captura y el nombre de variable. Las variables quedan disponibles en Collections vía `{{var}}`.
+En la página **Session**. Automatiza la extracción de valores desde responses (o requests) mediante regex. Configura *When* (`response`/`request`), *Target* (`body`/`headers`), el patrón regex con grupo de captura y el nombre de variable. Las reglas se aplican al tráfico en scope que pasa por el proxy y a lo que envían las herramientas; el último valor se usa como `{{var}}` en Repeater, Intruder, Collections y Macros. La página muestra el *Valor actual* de cada una.
 
 ## Sensitive Discovery
 

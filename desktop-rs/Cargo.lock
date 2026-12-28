@@ -523,7 +523,7 @@ dependencies = [
 
 [[package]]
 name = "blackwire-desktop"
-version = "2.5.0"
+version = "2.5.1"
 dependencies = [
  "anyhow",
  "base64",
@@ -534,6 +534,7 @@ dependencies = [
  "egui_extras",
  "fancy-regex",
  "futures-util",
+ "getrandom 0.4.3",
  "image",
  "quick-xml 0.43.0",
  "regex",

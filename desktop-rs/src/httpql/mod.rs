@@ -17,7 +17,8 @@ use serde_json::{Value, json};
 pub use text::is_regex;
 
 const REQ_FIELDS: &[&str] =
-    &["method", "host", "path", "port", "ext", "query", "raw", "len", "tls"];
+    &["method", "host", "path", "port", "ext", "query", "raw", "len", "tls", "source",
+      "tag", "note"];
 const RESP_FIELDS: &[&str] = &["code", "raw", "len"];
 const STR_OPS: &[&str] =
     &["eq", "ne", "cont", "ncont", "like", "nlike", "regex", "nregex"];
@@ -45,6 +46,9 @@ const ALIASES: &[(&str, &str, &str)] = &[
     ("ext", "req", "ext"),
     ("port", "req", "port"),
     ("tls", "req", "tls"),
+    ("source", "req", "source"),
+    ("tag", "req", "tag"),
+    ("note", "req", "note"),
     ("req", "req", "raw"),
     ("resp", "resp", "raw"),
     ("status", "resp", "code"),

@@ -24,6 +24,8 @@ pub enum TabAction {
     Notify(String),
     /// Copia al portapapeles y avisa.
     CopyText { text: String, notice: String },
+    /// Abre una página del backend en el navegador del usuario.
+    OpenUrl(String),
     /// Pide el request seleccionado en History, sin truncar, para este tab.
     /// La respuesta llega como la acción `SendTo…`/`AddTo…` correspondiente.
     UseCurrentRequest(TabId),

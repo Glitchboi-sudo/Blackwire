@@ -185,6 +185,7 @@ impl RequestTab {
             "headers": headers_payload(&r.headers_raw),
             "body": r.body,
             "follow_redirects": self.follow_redirects,
+            "source": "repeater",
         });
         let (tx, rx) = channel();
         self.sending = Some(Sending { raw: self.raw.clone(), rx });

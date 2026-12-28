@@ -20,6 +20,8 @@ cargo run -- --mcp             # servidor MCP por stdio
 | `BLACKWIRE_BACKEND_MODE` | `host`, `docker` o `auto` |
 | `BLACKWIRE_BACKEND_DIR`, `BLACKWIRE_BACKEND_CMD`, `BLACKWIRE_PY` | Backend en modo `host` |
 | `BLACKWIRE_CONFIG_DIR` | Carpeta de ajustes |
+| `BLACKWIRE_TOKEN` | Token de la API; por defecto, el de `api-token` en la carpeta de ajustes |
+| `BLACKWIRE_API_BIND` | Interfaz donde Docker publica la API (por defecto `127.0.0.1`) |
 | `BLACKWIRE_START_TAB` | Página inicial (`history`, `repeater`, `sensitive`…) |
 
 **Cuidado:** el backend se apaga solo 15 s después de irse su último cliente.
@@ -56,9 +58,16 @@ Para desarrollar, usa otro backend con `BLACKWIRE_BASE_URL`, no el de trabajo.
 - La paleta no ordena por relevancia, igual que en Python.
 - Probar a mano los instaladores en macOS y Windows (CI solo los construye).
 
+## Acceso a la API (v2.5.1)
+
+- `backend/services/guard.py` exige `X-Blackwire-Token` si el backend tiene
+  `BLACKWIRE_TOKEN`; sin él (p. ej. `make start`) rechaza lo que venga de una web.
+- `src/token.rs` crea el token y lo pasa al contenedor o a uvicorn; el addon del proxy
+  lo hereda. Los clientes Python de `desktop/` solo funcionan sin token.
+- Las páginas de render/replay se abren con un ticket temporal y en `sandbox`.
+
 ## Limitaciones del backend (afectan a las dos apps)
 
-- Las reglas de Session se guardan pero no se aplican al tráfico.
 - «Drop all» no avisa a los demás clientes.
 - Las cabeceras viajan como diccionario: se pierden las repetidas.
 - Repeater (httpx) normaliza `/a/../b` y rechaza un `Content-Length` incorrecto.
@@ -67,5 +76,5 @@ Para desarrollar, usa otro backend con `BLACKWIRE_BASE_URL`, no el de trabajo.
 - Los nombres de proyecto no se validan (path traversal); este cliente los rechaza.
 - `PUT /api/extensions/{name}` reemplaza toda la configuración, sin versión.
 - No hay forma de consultar si la intercepción de respuestas está activa.
-- Las URLs que acaban en extensión estática (`.png`, `.svg`, `.css`…) no se guardan
-  ni se interceptan, tampoco si son un POST (`FILTERED_EXTENSIONS`).
+- Los GET a URLs que acaban en extensión estática (`.png`, `.svg`, `.css`…) no se
+  guardan ni se interceptan (`FILTERED_EXTENSIONS`).

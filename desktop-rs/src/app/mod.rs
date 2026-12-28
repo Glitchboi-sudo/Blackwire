@@ -208,7 +208,7 @@ impl BlackwireApp {
         let sink = self.sink.clone();
         let spawned =
             std::thread::Builder::new().name("blackwire-backend".into()).spawn(move || {
-                if backend_responds() {
+                if backend_responds() && !runtime.outdated() {
                     return;
                 }
                 let log = |line: String| sink.send(UiEvent::SidecarLog(line));
@@ -521,6 +521,9 @@ impl BlackwireApp {
             TabAction::CopyText { text, notice } => {
                 egui_ctx.copy_text(text.clone());
                 return self.notify(notice.clone());
+            }
+            TabAction::OpenUrl(url) => {
+                return egui_ctx.open_url(egui::OpenUrl::new_tab(url));
             }
             TabAction::UseCurrentRequest(tab) => {
                 let send = match tab {

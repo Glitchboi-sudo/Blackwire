@@ -52,6 +52,12 @@ impl Runtime {
         Self { mode, base_url: base_url.to_string(), child: Mutex::new(None) }
     }
 
+    /// ¿El contenedor en marcha es de otra versión o usa otro token? Uno que esté
+    /// usando una sesión MCP no se toca.
+    pub fn outdated(&self) -> bool {
+        self.mode == Mode::Docker && !mcp_owns_backend() && container_outdated()
+    }
+
     pub fn mode(&self) -> Mode {
         self.mode
     }
@@ -94,6 +100,11 @@ impl Runtime {
             .open(&path)
             .with_context(|| path.display().to_string())?;
         cmd.stdin(Stdio::null()).stdout(out.try_clone()?).stderr(out);
+        // El addon del proxy hereda ambas: así habla con este backend y no con otro.
+        cmd.env("BLACKWIRE_INTERNAL_URL", &self.base_url);
+        if let Some(token) = crate::token::for_url(&self.base_url) {
+            cmd.env("BLACKWIRE_TOKEN", token);
+        }
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
@@ -365,10 +376,30 @@ fn compose(file: &Path, args: &[&str]) -> std::io::Result<Output> {
     }
     cmd.arg("-f").arg(file).args(args);
     cmd.env("BLACKWIRE_TAG", env!("CARGO_PKG_VERSION"));
+    cmd.env("BLACKWIRE_TOKEN", docker_token());
     if let Some(dir) = file.parent() {
         cmd.current_dir(dir);
     }
     run(&mut cmd)
+}
+
+fn docker_token() -> &'static str {
+    crate::token::for_url(crate::api::DEFAULT_BASE_URL).unwrap_or_default()
+}
+
+fn container_outdated() -> bool {
+    let format = "{{.State.Running}}\n{{.Config.Image}}\n{{range .Config.Env}}{{.}}\n{{end}}";
+    docker(&["inspect", "-f", format, CONTAINER])
+        .is_ok_and(|o| o.ok && differs(&o.stdout, docker_token()))
+}
+
+/// `info`: en marcha, imagen y variables del contenedor, una por línea.
+fn differs(info: &str, token: &str) -> bool {
+    let mut lines = info.lines();
+    let running = lines.next() == Some("true");
+    let image = lines.next() == Some(IMAGE);
+    let env = format!("BLACKWIRE_TOKEN={token}");
+    running && !(image && lines.any(|l| l == env))
 }
 
 fn docker_start(log: &dyn Fn(String)) -> Result<()> {
@@ -378,7 +409,11 @@ fn docker_start(log: &dyn Fn(String)) -> Result<()> {
     // Nombre anclado: `name=blackwire` a secas casa por subcadena.
     let filter = format!("name=^/{CONTAINER}$");
     if docker(&["ps", "-q", "-f", &filter]).is_ok_and(|o| !o.stdout.is_empty()) {
-        return Ok(());
+        if mcp_owns_backend() || !container_outdated() {
+            return Ok(());
+        }
+        // Los proyectos están en un volumen: recrearlo no pierde nada.
+        log("replacing the backend container of another version".into());
     }
     let file = compose_file()
         .context("docker-compose file not found next to the app (corrupt install?)")?;
@@ -454,6 +489,18 @@ mod tests {
         let started = Instant::now();
         terminate(child.unwrap());
         assert!(started.elapsed() < STOP_TIMEOUT);
+    }
+
+    #[test]
+    fn a_container_of_another_version_or_token_is_outdated() {
+        let info = |image: &str, token: &str| {
+            format!("true\n{image}\nA=1\nBLACKWIRE_TOKEN={token}\n")
+        };
+        assert!(!differs(&info(IMAGE, "t"), "t"));
+        assert!(differs(&info(IMAGE, "other"), "t"));
+        assert!(differs(&info("blackwire:2.5.0-old", "t"), "t"));
+        assert!(differs(&format!("true\n{IMAGE}\nA=1"), "t"));
+        assert!(!differs(&info("x", "t").replace("true", "false"), "t"));
     }
 
     #[test]

@@ -32,7 +32,7 @@ pub fn spawn_ws_task(api: ApiClient, sink: EventSink) {
 async fn run_ws(api: &ApiClient, sink: &EventSink) -> anyhow::Result<()> {
     use tokio_tungstenite::tungstenite::Message;
 
-    let (stream, _) = tokio_tungstenite::connect_async(api.ws_url()).await?;
+    let (stream, _) = tokio_tungstenite::connect_async(api.ws_request()?).await?;
     sink.send(UiEvent::WsConnected(true));
     let (mut write, mut read) = stream.split();
     let mut next_ping = Instant::now() + PING_EVERY;
