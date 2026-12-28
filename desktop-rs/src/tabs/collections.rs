@@ -6,6 +6,7 @@
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
@@ -482,6 +483,10 @@ enum Op {
     Items,
     AddRule,
     Rules,
+    /// Colección creada desde un archivo o un esquema.
+    Import,
+    Relogin,
+    Variable,
 }
 
 enum Dialog {
@@ -489,6 +494,85 @@ enum Dialog {
     NewCollection(String),
     DeleteCollection(i64, String),
     EditStep { id: i64, method: String, url: String, body: String },
+    ImportFile { path: PathBuf, base_url: String },
+    ImportGraphql { url: String, headers: String },
+}
+
+/// Renovación automática de la sesión, tal como la guarda el backend.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default)]
+struct Relogin {
+    enabled: bool,
+    macro_id: Option<i64>,
+    statuses: Vec<i64>,
+    pattern: String,
+}
+
+impl Default for Relogin {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            macro_id: None,
+            statuses: vec![401],
+            pattern: String::new(),
+        }
+    }
+}
+
+/// Formulario de la renovación: los estados se editan como texto.
+#[derive(Default)]
+struct ReloginForm {
+    enabled: bool,
+    macro_id: Option<i64>,
+    statuses: String,
+    pattern: String,
+}
+
+impl From<Relogin> for ReloginForm {
+    fn from(r: Relogin) -> Self {
+        let statuses: Vec<_> = r.statuses.iter().map(i64::to_string).collect();
+        Self {
+            enabled: r.enabled,
+            macro_id: r.macro_id,
+            statuses: statuses.join(", "),
+            pattern: r.pattern,
+        }
+    }
+}
+
+impl ReloginForm {
+    fn to_json(&self) -> Result<Value, String> {
+        let statuses = self
+            .statuses
+            .split([',', ' '])
+            .filter(|s| !s.is_empty())
+            .map(|s| s.parse::<i64>().map_err(|_| format!("Estado no válido: {s}")))
+            .collect::<Result<Vec<_>, _>>()?;
+        if self.enabled && self.macro_id.is_none() {
+            return Err("Elige la macro de login".into());
+        }
+        Ok(json!({
+            "enabled": self.enabled, "macro_id": self.macro_id,
+            "statuses": statuses, "pattern": self.pattern,
+        }))
+    }
+}
+
+/// Resumen de una importación.
+fn import_message(v: &Value) -> String {
+    let format = v["format"].as_str().unwrap_or_default();
+    let mut out = format!("{format}: {} requests importados", v["items"]);
+    if v["truncated"] == true {
+        out.push_str(" (el resto se omitió)");
+    }
+    let names: Vec<_> = v["variables"].as_array().into_iter().flatten().collect();
+    let names: Vec<_> = names.iter().filter_map(|n| n.as_str()).collect();
+    if !names.is_empty() {
+        let shown = names.iter().take(8).copied().collect::<Vec<_>>().join(", ");
+        let more = if names.len() > 8 { "…" } else { "" };
+        out.push_str(&format!(". Define en Session estas variables: {shown}{more}"));
+    }
+    out
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -550,6 +634,13 @@ pub struct CollectionsTab {
     live_vars_rx: Option<Rx<Map<String, Value>>>,
     live_vars_at: Option<Instant>,
     form: RuleForm,
+    relogin: ReloginForm,
+    relogin_rx: Option<Rx<Relogin>>,
+    /// Macros del proyecto `(id, nombre)`.
+    macros: Vec<(i64, String)>,
+    macros_rx: Option<Rx<Vec<Value>>>,
+    /// Variable que se fija a mano.
+    manual: (String, String),
 
     ops: Vec<(Op, Rx<Value>)>,
     dialog: Dialog,
@@ -587,6 +678,11 @@ impl CollectionsTab {
             live_vars_rx: None,
             live_vars_at: None,
             form: RuleForm::default(),
+            relogin: ReloginForm::default(),
+            relogin_rx: None,
+            macros: Vec::new(),
+            macros_rx: None,
+            manual: Default::default(),
             ops: Vec::new(),
             dialog: Dialog::None,
             notice: None,
@@ -595,6 +691,10 @@ impl CollectionsTab {
 
     /// Página "Session" (reglas) en vez de Collections; la fija la shell.
     pub fn set_session_mode(&mut self, session: bool) {
+        if session && self.page != Page::Session {
+            // Las macros se editan en otra página: se releen al entrar.
+            self.macros.clear();
+        }
         self.page = if session { Page::Session } else { Page::Collections };
     }
 
@@ -631,6 +731,22 @@ impl CollectionsTab {
         });
     }
 
+    fn load_relogin(&mut self, ctx: &AppCtx) {
+        let (tx, rx) = channel();
+        self.relogin_rx = Some(rx);
+        fetch(&ctx.cmd, tx, |api| {
+            Box::pin(async move { api.get("/api/session/relogin").await })
+        });
+    }
+
+    fn load_macros(&mut self, ctx: &AppCtx) {
+        let (tx, rx) = channel();
+        self.macros_rx = Some(rx);
+        fetch(&ctx.cmd, tx, |api| {
+            Box::pin(async move { api.get("/api/session/macros").await })
+        });
+    }
+
     /// Refresca los valores mientras se ve la página Session.
     fn poll_live_vars(&mut self, ui: &egui::Ui, ctx: &AppCtx) {
         if let Some(Ok(vars)) = take(&mut self.live_vars_rx) {
@@ -642,6 +758,9 @@ impl CollectionsTab {
             return;
         }
         self.live_vars_at = Some(Instant::now());
+        if self.macros.is_empty() && self.macros_rx.is_none() {
+            self.load_macros(ctx);
+        }
         let (tx, rx) = channel();
         self.live_vars_rx = Some(rx);
         fetch(&ctx.cmd, tx, |api| {
@@ -726,6 +845,17 @@ impl CollectionsTab {
             Some(Err(e)) => self.error(e),
             None => {}
         }
+        match take(&mut self.relogin_rx) {
+            Some(Ok(settings)) => self.relogin = settings.into(),
+            Some(Err(e)) => self.error(e),
+            None => {}
+        }
+        if let Some(Ok(list)) = take(&mut self.macros_rx) {
+            let entry = |m: &Value| {
+                Some((m["id"].as_i64()?, m["name"].as_str().unwrap_or("?").to_string()))
+            };
+            self.macros = list.iter().filter_map(entry).collect();
+        }
         self.drain_exec();
         self.drain_chain();
     }
@@ -764,6 +894,26 @@ impl CollectionsTab {
                 self.load_rules(ctx);
             }
             Op::Rules => self.load_rules(ctx),
+            Op::Import => {
+                self.load_colls(ctx);
+                let Ok(v) = res else { return };
+                if let Some(id) = v["id"].as_i64() {
+                    self.select_collection(ctx, id);
+                }
+                self.notice = Some((import_message(&v), false));
+            }
+            Op::Relogin => {
+                if res.is_ok() {
+                    self.notice = Some(("Sesión automática guardada".into(), false));
+                    self.load_relogin(ctx);
+                }
+            }
+            Op::Variable => {
+                if res.is_ok() {
+                    self.manual = Default::default();
+                }
+                self.live_vars_at = None;
+            }
         }
     }
 
@@ -984,6 +1134,26 @@ impl CollectionsTab {
             if ui.button("Nueva").clicked() {
                 self.dialog = Dialog::NewCollection(String::new());
             }
+            ui.menu_button("Importar", |ui| {
+                if ui.button("OpenAPI o Postman…").clicked() {
+                    ui.close();
+                    let file = rfd::FileDialog::new()
+                        .set_title("Importar API")
+                        .add_filter("OpenAPI, Postman, GraphQL", &["json", "yaml", "yml"])
+                        .pick_file();
+                    if let Some(path) = file {
+                        self.dialog =
+                            Dialog::ImportFile { path, base_url: String::new() };
+                    }
+                }
+                if ui.button("Esquema GraphQL…").clicked() {
+                    ui.close();
+                    self.dialog = Dialog::ImportGraphql {
+                        url: String::new(),
+                        headers: String::new(),
+                    };
+                }
+            });
             let current = self.colls.iter().find(|c| Some(c.id) == self.selected);
             let delete = egui::Button::new("Eliminar");
             if ui.add_enabled(current.is_some(), delete).clicked() {
@@ -1036,6 +1206,7 @@ impl CollectionsTab {
                     RichText::new(&i.method)
                         .color(crate::theme::method_color(&i.method))
                         .monospace(),
+                    RichText::new(&i.name),
                     RichText::new(&i.url).monospace(),
                     status(i.id),
                 ]
@@ -1079,7 +1250,13 @@ impl CollectionsTab {
             );
             return;
         }
-        let columns = [("#", 40.0), ("Método", 80.0), ("URL", 0.0), ("Status", 60.0)];
+        let columns = [
+            ("#", 40.0),
+            ("Método", 80.0),
+            ("Nombre", 160.0),
+            ("URL", 0.0),
+            ("Status", 60.0),
+        ];
         let before = self.steps.selected;
         let rows = self.step_rows();
         edit |= self.steps.show(ui, "coll_steps", &columns, &rows).is_some() && idle;
@@ -1315,6 +1492,16 @@ impl CollectionsTab {
             Dialog::EditStep { method, url, body, .. } => {
                 edit_step_dialog(egui_ctx, method, url, body)
             }
+            Dialog::ImportFile { path, base_url } => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let text = "Si se deja vacío se usa el servidor que declare el archivo.";
+                import_dialog(egui_ctx, &name, "Servidor (opcional)", text, base_url, None)
+            }
+            Dialog::ImportGraphql { url, headers } => {
+                let text = "Envía al endpoint una consulta de introspección.";
+                let headers = Some(headers);
+                import_dialog(egui_ctx, "GraphQL", "Endpoint", text, url, headers)
+            }
         };
         let Some(accepted) = answer else { return };
         let dialog = std::mem::replace(&mut self.dialog, Dialog::None);
@@ -1343,6 +1530,26 @@ impl CollectionsTab {
                 let body = json!({ "method": method.trim(), "url": url, "body": body });
                 self.put_item(ctx, id, body);
             }
+            Dialog::ImportFile { path, base_url } => {
+                self.change(ctx, Op::Import, move |api| {
+                    Box::pin(async move {
+                        let content = std::fs::read_to_string(&path).map_err(|e| {
+                            ApiError::Server(format!("No se pudo leer el archivo: {e}"))
+                        })?;
+                        let body = json!({ "content": content, "base_url": base_url });
+                        api.post("/api/collections/import", &body).await
+                    })
+                });
+            }
+            Dialog::ImportGraphql { url, headers } => {
+                let headers = rawhttp::lines_to_headers(&headers);
+                let body = json!({ "url": url.trim(), "headers": headers });
+                self.change(ctx, Op::Import, move |api| {
+                    Box::pin(async move {
+                        api.post("/api/collections/import-graphql", &body).await
+                    })
+                });
+            }
         }
     }
 
@@ -1350,7 +1557,12 @@ impl CollectionsTab {
 
     fn ui_session(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
         self.poll_live_vars(ui, ctx);
-        self.ui_rule_form(ui, ctx);
+        ui.columns(2, |cols| {
+            self.ui_rule_form(&mut cols[0], ctx);
+            self.ui_relogin(&mut cols[1], ctx);
+            cols[1].add_space(8.0);
+            self.ui_variables(&mut cols[1], ctx);
+        });
         ui.separator();
         let picked = self.rules_table.selected.and_then(|i| self.rules.get(i)).cloned();
         let idle = self.ops.is_empty() && self.rules_rx.is_none();
@@ -1402,6 +1614,91 @@ impl CollectionsTab {
             let body = json!({ "enabled": !r.enabled });
             self.change(ctx, Op::Rules, move |api| {
                 Box::pin(async move { api.put(&path, &body).await })
+            });
+        }
+    }
+
+    fn ui_relogin(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
+        ui.strong("Sesión automática");
+        ui.weak(
+            "Si una respuesta indica que la sesión caducó, ejecuta la macro de login y \
+             repite el request una vez. Solo actúa en requests que usen {{variables}}.",
+        );
+        let form = &mut self.relogin;
+        egui::Grid::new("relogin").num_columns(2).show(ui, |ui| {
+            ui.label("Activa");
+            ui.checkbox(&mut form.enabled, "");
+            ui.end_row();
+            ui.label("Macro de login");
+            let current = self.macros.iter().find(|(id, _)| Some(*id) == form.macro_id);
+            let empty = if self.macros.is_empty() { "(crea una en Macros)" } else { "—" };
+            egui::ComboBox::from_id_salt("relogin_macro")
+                .width(200.0)
+                .selected_text(current.map_or(empty, |(_, name)| name.as_str()))
+                .show_ui(ui, |ui| {
+                    for (id, name) in &self.macros {
+                        ui.selectable_value(&mut form.macro_id, Some(*id), name);
+                    }
+                });
+            ui.end_row();
+            ui.label("Estados");
+            let edit = egui::TextEdit::singleline(&mut form.statuses);
+            ui.add(edit.hint_text("401, 403").desired_width(200.0));
+            ui.end_row();
+            ui.label("O si aparece");
+            let edit = egui::TextEdit::singleline(&mut form.pattern);
+            ui.add(edit.hint_text("regex: session expired").desired_width(200.0));
+            ui.end_row();
+        });
+        if !ui.add_enabled(self.ops.is_empty(), egui::Button::new("Guardar")).clicked() {
+            return;
+        }
+        match self.relogin.to_json() {
+            Ok(body) => self.change(ctx, Op::Relogin, move |api| {
+                Box::pin(async move { api.put("/api/session/relogin", &body).await })
+            }),
+            Err(e) => self.error(e),
+        }
+    }
+
+    /// Variables con valor, y fijar una a mano.
+    fn ui_variables(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
+        ui.strong("Variables");
+        let mut set = None;
+        ui.horizontal(|ui| {
+            let (name, value) = &mut self.manual;
+            let edit = egui::TextEdit::singleline(name);
+            ui.add(edit.hint_text("nombre").desired_width(100.0));
+            let edit = egui::TextEdit::singleline(value);
+            ui.add(edit.hint_text("valor").desired_width(200.0));
+            let ready = !name.trim().is_empty() && self.ops.is_empty();
+            if ui
+                .add_enabled(ready, egui::Button::new("Fijar"))
+                .on_hover_text("Se guarda en el proyecto; una regla puede cambiarla")
+                .clicked()
+            {
+                set = Some((name.trim().to_string(), Value::from(value.as_str())));
+            }
+        });
+        egui::ScrollArea::vertical().id_salt("live_vars").max_height(90.0).show(
+            ui,
+            |ui| {
+                for (name, value) in &self.live_vars {
+                    ui.horizontal(|ui| {
+                        if ui.small_button("×").on_hover_text("Borrar").clicked() {
+                            set = Some((name.clone(), Value::Null));
+                        }
+                        ui.monospace(format!("{{{{{name}}}}}"));
+                        let value = shorten(&var_text(value), 60);
+                        ui.monospace(RichText::new(value).weak());
+                    });
+                }
+            },
+        );
+        if let Some((name, value)) = set {
+            let body = json!({ name: value });
+            self.change(ctx, Op::Variable, move |api| {
+                Box::pin(async move { api.put("/api/session/variables", &body).await })
             });
         }
     }
@@ -1473,6 +1770,50 @@ impl CollectionsTab {
             Err(e) => self.error(e),
         }
     }
+}
+
+/// Pide la URL (y las cabeceras, si las hay) de una importación.
+fn import_dialog(
+    ctx: &egui::Context,
+    title: &str,
+    label: &str,
+    text: &str,
+    url: &mut String,
+    headers: Option<&mut String>,
+) -> Option<bool> {
+    let mut answer = None;
+    let modal = egui::Modal::new(egui::Id::new("coll_import")).show(ctx, |ui| {
+        ui.set_width(460.0);
+        ui.heading(format!("Importar {title}"));
+        ui.label(label);
+        ui.add(
+            egui::TextEdit::singleline(url)
+                .hint_text("https://api.example.com")
+                .desired_width(f32::INFINITY),
+        );
+        ui.small(text);
+        let required = headers.is_some();
+        if let Some(headers) = headers {
+            ui.label("Cabeceras, una por línea (opcional)");
+            ui.add(
+                egui::TextEdit::multiline(headers)
+                    .font(egui::TextStyle::Monospace)
+                    .hint_text("Authorization: Bearer {{token}}")
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY),
+            );
+        }
+        ui.horizontal(|ui| {
+            let ready = url.contains("://") || (url.trim().is_empty() && !required);
+            if ui.add_enabled(ready, egui::Button::new("Importar")).clicked() {
+                answer = Some(true);
+            }
+            if ui.button("Cancelar").clicked() {
+                answer = Some(false);
+            }
+        });
+    });
+    answer.or_else(|| modal.should_close().then_some(false))
 }
 
 fn rule_row(r: &SessionRule) -> Vec<RichText> {
@@ -1554,6 +1895,7 @@ impl Tab for CollectionsTab {
             if ctx.current_project.is_some() {
                 self.load_colls(ctx);
                 self.load_rules(ctx);
+                self.load_relogin(ctx);
             }
         }
         // `on_action` no tiene contexto: el request pedido se añade aquí.
@@ -1662,6 +2004,32 @@ mod tests {
     fn ok(extracted: Value) -> Result<StepResponse, String> {
         let extracted_variables = vars(extracted);
         Ok(StepResponse { status_code: 200, extracted_variables, ..Default::default() })
+    }
+
+    #[test]
+    fn relogin_form_round_trip() {
+        let settings = Relogin {
+            enabled: true,
+            macro_id: Some(3),
+            statuses: vec![401, 419],
+            pattern: "x".into(),
+        };
+        let mut form = ReloginForm::from(settings.clone());
+        let saved: Relogin = serde_json::from_value(form.to_json().unwrap()).unwrap();
+        assert_eq!(saved, settings);
+        form.statuses = "401 y".into();
+        assert!(form.to_json().is_err());
+        form = ReloginForm { enabled: true, ..Default::default() };
+        assert!(form.to_json().is_err(), "falta la macro");
+    }
+
+    #[test]
+    fn import_summary_names_the_missing_variables() {
+        let v = json!({"format": "OpenAPI", "items": 3, "truncated": false,
+                       "variables": ["id", "token"]});
+        let text = import_message(&v);
+        assert!(text.starts_with("OpenAPI: 3 requests"), "{text}");
+        assert!(text.ends_with("variables: id, token"), "{text}");
     }
 
     #[test]
@@ -1797,11 +2165,15 @@ mod tests {
             Dialog::NewCollection("c".into()),
             Dialog::DeleteCollection(1, "c".into()),
             Dialog::EditStep { id: 1, method, url, body },
+            Dialog::ImportFile { path: "a.json".into(), base_url: String::new() },
+            Dialog::ImportGraphql { url: String::new(), headers: String::new() },
         ] {
             tab.dialog = dialog;
             render(|ui, ctx| tab.ui(ui, ctx));
         }
         tab.rules = vec![SessionRule::default(), SessionRule::default()];
+        tab.live_vars = vars(json!({"x": "1", "y": "2"}));
+        tab.macros = vec![(1, "a".into()), (2, "a".into())];
         tab.set_session_mode(true);
         render(|ui, ctx| tab.ui(ui, ctx));
     }

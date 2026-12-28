@@ -365,8 +365,8 @@ fn header_map(headers: Option<&Value>) -> HashMap<String, String> {
     let Some(map) = headers.and_then(Value::as_object) else { return HashMap::new() };
     map.iter()
         .map(|(k, v)| {
-            let text = v.as_str().map_or_else(|| v.to_string(), str::to_string);
-            (k.to_lowercase(), text)
+            let text: Vec<_> = crate::rawhttp::header_values(v).collect();
+            (k.to_lowercase(), text.join(", "))
         })
         .collect()
 }

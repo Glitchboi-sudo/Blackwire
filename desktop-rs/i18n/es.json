@@ -188,5 +188,9 @@
   "Select an item from the queue": "Selecciona un elemento de la cola",
   "Apply the edits before forwarding": "Aplica los cambios antes de reenviar",
   "On forward, also pause the response so it can be edited": "Al reenviar, pausa también la respuesta para editarla",
-  "The first line must be: METHOD URL (absolute)": "La primera línea debe ser: MÉTODO URL (absoluta)"
+  "The first line must be: METHOD URL (absolute)": "La primera línea debe ser: MÉTODO URL (absoluta)",
+  "Go to Authorization": "Ir a Autorización",
+  "Go to Findings": "Ir a Hallazgos",
+  "Authorization": "Autorización",
+  "Findings": "Hallazgos"
 }

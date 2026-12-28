@@ -95,6 +95,8 @@ pub enum RowAction {
     Replay,
     ToggleSave,
     Annotate,
+    Finding,
+    Authz,
     Delete,
 }
 
@@ -119,6 +121,8 @@ fn row_menu(ui: &mut egui::Ui, row: &RequestSummary) -> Option<RowAction> {
     let tail = [
         (save, RowAction::ToggleSave),
         ("Etiquetas y nota…", RowAction::Annotate),
+        ("Crear hallazgo…", RowAction::Finding),
+        ("Probar autorización", RowAction::Authz),
         ("Eliminar request", RowAction::Delete),
     ];
     for (label, action) in ROW_MENU.iter().chain(&tail) {
@@ -503,6 +507,18 @@ impl HistoryTab {
                 });
             }
             RowAction::Annotate => self.annotate(id, Field::Tags),
+            RowAction::Finding => {
+                let row = self.rows.iter().find(|r| r.id == id);
+                ctx.send_action(TabAction::AddFinding {
+                    title: String::new(),
+                    target: row.map(|r| r.url.clone()).unwrap_or_default(),
+                    evidence: vec![json!({
+                        "request_id": id,
+                        "note": row.map(|r| r.notes.clone()).unwrap_or_default(),
+                    })],
+                });
+            }
+            RowAction::Authz => ctx.send_action(TabAction::TestAuthorization(id)),
             RowAction::ToggleSave => self.change(ctx, move |api| {
                 Box::pin(async move {
                     api.put(&format!("/api/requests/{id}/save"), &json!({})).await

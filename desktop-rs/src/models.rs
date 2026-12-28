@@ -188,6 +188,15 @@ pub struct SendRawResponse {
     pub redirect_chain: Vec<serde_json::Value>,
     pub final_url: Option<String>,
     pub error: Option<String>,
+    /// Id en el historial, si se guardó.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<i64>,
+    /// Envío crudo: lo que llegó después de la respuesta.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trailing: Option<String>,
+    /// Envío crudo: por qué la respuesta está incompleta.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 // --- Intruder ---
@@ -253,6 +262,8 @@ pub struct BypassRule {
 pub struct CollectionItem {
     #[serde(default)]
     pub id: i64,
+    #[serde(default)]
+    pub name: String,
     #[serde(default)]
     pub position: i64,
     #[serde(default)]

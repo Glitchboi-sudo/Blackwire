@@ -29,12 +29,18 @@ fn text(v: &Value) -> String {
     v.as_str().map_or_else(|| v.to_string(), str::to_string)
 }
 
+/// Valores de un header: uno repetido llega como lista.
+pub fn header_values(v: &Value) -> impl Iterator<Item = String> {
+    let list = v.as_array().map_or(std::slice::from_ref(v), Vec::as_slice);
+    list.iter().map(text)
+}
+
 /// Headers como líneas `Nombre: valor`, en su orden original.
 pub fn headers_to_lines(headers: &Value) -> String {
     match headers {
         Value::Object(map) => map
             .iter()
-            .map(|(k, v)| format!("{k}: {}", text(v)))
+            .flat_map(|(k, v)| header_values(v).map(move |v| format!("{k}: {v}")))
             .collect::<Vec<_>>()
             .join("\n"),
         Value::String(s) => s.clone(),
@@ -42,13 +48,56 @@ pub fn headers_to_lines(headers: &Value) -> String {
     }
 }
 
-/// Líneas `Nombre: valor` a mapa; ignora las que no tienen nombre.
+/// Líneas `Nombre: valor` a mapa; ignora las que no tienen nombre. Los valores de
+/// un nombre repetido forman una lista.
 pub fn lines_to_headers(raw: &str) -> Map<String, Value> {
-    raw.lines()
-        .filter_map(|l| l.split_once(':'))
-        .map(|(k, v)| (k.trim().to_string(), Value::from(v.trim())))
-        .filter(|(k, _)| !k.is_empty())
-        .collect()
+    let mut out = Map::new();
+    let pairs = raw.lines().filter_map(|l| l.split_once(':'));
+    for (name, value) in pairs.map(|(k, v)| (k.trim(), Value::from(v.trim()))) {
+        match out.get_mut(name) {
+            _ if name.is_empty() => {}
+            Some(Value::Array(list)) => list.push(value),
+            Some(old) => *old = Value::Array(vec![old.take(), value]),
+            None => {
+                out.insert(name.to_string(), value);
+            }
+        }
+    }
+    out
+}
+
+/// Mensaje para el envío crudo: `(URL del servidor, texto exacto)`. Solo cambia la
+/// primera línea (ruta en vez de URL) y los saltos de línea de la cabecera; los del
+/// body, si `crlf`. No añade ni corrige headers.
+pub fn wire_request(raw: &str, crlf: bool) -> Result<(String, String), String> {
+    let parsed = parse_request(raw);
+    if parsed.method.is_empty() || !parsed.url.contains("://") {
+        return Err("La primera línea debe ser «MÉTODO URL»".into());
+    }
+    let first = raw.lines().next().unwrap_or_default().trim();
+    let version = first
+        .rsplit_once(' ')
+        .map(|(_, v)| v)
+        .filter(|v| v.starts_with("HTTP/"))
+        .unwrap_or("HTTP/1.1");
+    let path = split_url(&parsed.url).1;
+    let mut out = format!("{} {path} {version}\r\n", parsed.method);
+    for line in parsed.headers_raw.lines() {
+        out.push_str(line);
+        out.push_str("\r\n");
+    }
+    out.push_str("\r\n");
+    out.push_str(&wire_body(&parsed.body, crlf));
+    Ok((parsed.url, out))
+}
+
+/// Body tal como saldrá: con `crlf`, todos los saltos de línea son `\r\n`.
+pub fn wire_body(body: &str, crlf: bool) -> String {
+    if crlf {
+        body.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else {
+        body.to_string()
+    }
 }
 
 fn message(first: String, headers: &str, body: &str) -> String {
@@ -201,6 +250,32 @@ mod tests {
         let r = parse_request(&raw);
         assert_eq!((r.method.as_str(), r.url.as_str()), ("GET", "http://h/a"));
         assert_eq!((r.headers_raw.as_str(), r.body.as_str()), ("B: 2\nA: 1", "x\n\ny"));
+    }
+
+    #[test]
+    fn repeated_headers_round_trip() {
+        let raw = "A: 1\nSet-Cookie: x=1, y\nSet-Cookie: z=2\nSet-Cookie: w";
+        let map = lines_to_headers(raw);
+        assert_eq!(map["Set-Cookie"], json!(["x=1, y", "z=2", "w"]));
+        assert_eq!(headers_to_lines(&Value::Object(map)), raw);
+        assert!(lines_to_headers(": sin nombre\nsin dos puntos").is_empty());
+    }
+
+    #[test]
+    fn wire_request_only_touches_the_first_line_and_line_ends() {
+        let raw = "POST http://h:81/a/../b?x#f\nHost : z\nroto\nX: 1\nX: 2\n\n0\n\nGET";
+        let (url, wire) = wire_request(raw, true).unwrap();
+        assert_eq!(url, "http://h:81/a/../b?x#f");
+        assert_eq!(
+            wire,
+            "POST /a/../b?x HTTP/1.1\r\nHost : z\r\nroto\r\nX: 1\r\nX: 2\r\n\r\n\
+             0\r\n\r\nGET"
+        );
+        assert!(wire_request(raw, false).unwrap().1.ends_with("\r\n\r\n0\n\nGET"));
+        let (url, wire) = wire_request("GET /x HTTP/1.0\nHost: h", false).unwrap();
+        assert_eq!((url.as_str(), wire.as_str()),
+                   ("https://h/x", "GET /x HTTP/1.0\r\nHost: h\r\n\r\n"));
+        assert!(wire_request("GET /x\nA: 1", false).is_err());
     }
 
     #[test]

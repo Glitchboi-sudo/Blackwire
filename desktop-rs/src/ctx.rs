@@ -4,8 +4,10 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
+use serde_json::{Value, json};
+
 use crate::bridge::UiTx;
-use crate::models::ProxyStatus;
+use crate::models::{ProxyStatus, SendRawResponse};
 use crate::tabs::TabId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +62,11 @@ pub enum TabAction {
     SaveRepeater,
     /// Orden del menú Archivo para la tab Projects.
     Project(ProjectCommand),
+    /// Evidencia para un hallazgo nuevo o existente: `{"request_id": n}` del
+    /// historial, o el intercambio completo.
+    AddFinding { title: String, target: String, evidence: Vec<Value> },
+    /// Repite un request del historial con las demás identidades.
+    TestAuthorization(i64),
     /// Deja una request lista para "Añadir request actual" en Collections.
     AddToCollection {
         method: String,
@@ -67,6 +74,33 @@ pub enum TabAction {
         headers_raw: String,
         body: String,
     },
+}
+
+impl TabAction {
+    /// Hallazgo a partir de un envío: enlaza el request del historial si se guardó
+    /// y, si no, copia lo enviado y lo recibido.
+    pub fn finding(
+        method: &str,
+        url: &str,
+        headers: &Value,
+        body: Option<&str>,
+        response: &SendRawResponse,
+        note: String,
+    ) -> Self {
+        let evidence = match response.request_id {
+            Some(id) => json!({ "request_id": id, "note": note }),
+            None => json!({
+                "note": note, "method": method, "url": url, "headers": headers,
+                "body": body, "response_status": response.status_code,
+                "response_headers": response.headers, "response_body": response.body,
+            }),
+        };
+        Self::AddFinding {
+            title: String::new(),
+            target: url.to_string(),
+            evidence: vec![evidence],
+        }
+    }
 }
 
 #[derive(Clone)]

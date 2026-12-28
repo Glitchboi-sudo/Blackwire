@@ -23,6 +23,7 @@ use crate::runners::intruder::{
     self as runner, Attack, AttackType, IntruderResult, MAX_BRUTEFORCE_LEN, MAX_PAD,
     PayloadConfig, PoolConfig,
 };
+use crate::runners::grep::{self, Analysis, Grep, GrepConfig, patterns};
 use crate::widgets::{Axis, BodyView, split};
 
 use super::Tab;
@@ -40,28 +41,127 @@ const MAX_POSITIONS: usize = 1000;
 enum SubTab {
     Positions,
     Payloads,
+    Grep,
     Pool,
     Results,
 }
 
-/// Columnas de la tabla de resultados, en orden.
-const COLUMNS: [(&str, f32); 6] = [
-    ("#", 60.0),
-    ("Payload", 260.0),
-    ("Status", 70.0),
-    ("Longitud", 90.0),
-    ("Tiempo (ms)", 100.0),
-    ("Error", 0.0),
-];
+/// Columnas de la tabla de resultados.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum Col {
+    Num,
+    Payload,
+    Status,
+    Length,
+    Time,
+    Anomaly,
+    /// Patrón de coincidencia, por posición.
+    Match(usize),
+    Extract(usize),
+    Error,
+}
 
-fn compare(a: &IntruderResult, b: &IntruderResult, column: usize) -> Ordering {
-    match column {
-        1 => a.payload.cmp(&b.payload),
-        2 => a.status.cmp(&b.status),
-        3 => a.length.cmp(&b.length),
-        4 => a.time.cmp(&b.time),
-        5 => a.error.cmp(&b.error),
-        _ => a.num.cmp(&b.num),
+/// Columnas visibles `(columna, título, ancho)`; ancho 0 = el resto.
+fn columns(grep: &GrepConfig) -> Vec<(Col, String, f32)> {
+    let mut out = vec![
+        (Col::Num, "#".into(), 60.0),
+        (Col::Payload, "Payload".into(), 220.0),
+        (Col::Status, "Status".into(), 60.0),
+        (Col::Length, "Longitud".into(), 80.0),
+        (Col::Time, "Tiempo (ms)".into(), 90.0),
+        (Col::Anomaly, "Anomalía".into(), 170.0),
+    ];
+    let extra = |text: &str, col: fn(usize) -> Col, width: f32| -> Vec<_> {
+        let names = patterns(text).into_iter().enumerate();
+        names.map(|(i, p)| (col(i), p.to_string(), width)).collect()
+    };
+    out.extend(extra(&grep.matches, Col::Match, 90.0));
+    out.extend(extra(&grep.extracts, Col::Extract, 130.0));
+    out.push((Col::Error, "Error".into(), 0.0));
+    out
+}
+
+/// Resultados con su análisis; todo va alineado por índice.
+#[derive(Clone, Copy)]
+struct Rows<'a> {
+    results: &'a [Arc<IntruderResult>],
+    analysis: &'a [Analysis],
+    anomalies: &'a [Option<String>],
+}
+
+impl Rows<'_> {
+    fn anomaly(&self, i: usize) -> &str {
+        self.anomalies.get(i).and_then(Option::as_deref).unwrap_or_default()
+    }
+
+    fn matched(&self, i: usize, n: usize) -> bool {
+        self.analysis.get(i).is_some_and(|a| a.matches.get(n) == Some(&true))
+    }
+
+    fn extract(&self, i: usize, n: usize) -> &str {
+        self.analysis.get(i).and_then(|a| a.extracts.get(n)).map_or("", String::as_str)
+    }
+
+    fn compare(&self, i: usize, j: usize, column: Col) -> Ordering {
+        let (a, b) = (&self.results[i], &self.results[j]);
+        match column {
+            Col::Num => a.num.cmp(&b.num),
+            Col::Payload => a.payload.cmp(&b.payload),
+            Col::Status => a.status.cmp(&b.status),
+            Col::Length => a.length.cmp(&b.length),
+            Col::Time => a.time.cmp(&b.time),
+            Col::Anomaly => self.anomaly(i).cmp(self.anomaly(j)),
+            Col::Match(n) => self.matched(i, n).cmp(&self.matched(j, n)),
+            Col::Extract(n) => self.extract(i, n).cmp(self.extract(j, n)),
+            Col::Error => a.error.cmp(&b.error),
+        }
+    }
+
+    fn view(&self, filter: &str, only_odd: bool, (column, up): (Col, bool)) -> Vec<usize> {
+        let filter = filter.to_lowercase();
+        let matches = |i: usize| {
+            let r = &self.results[i];
+            let has = |text: &str| text.to_lowercase().contains(&filter);
+            let extracts = self.analysis.get(i).map(|a| a.extracts.as_slice());
+            (!only_odd || !self.anomaly(i).is_empty())
+                && (filter.is_empty()
+                    || has(&r.payload)
+                    || has(&r.status.to_string())
+                    || has(&r.error)
+                    || extracts.unwrap_or_default().iter().any(|e| has(e)))
+        };
+        let mut view: Vec<usize> =
+            (0..self.results.len()).filter(|&i| matches(i)).collect();
+        view.sort_by(|&a, &b| {
+            let order = self.compare(a, b, column);
+            if up { order } else { order.reverse() }
+        });
+        view
+    }
+
+    fn cell(&self, i: usize, column: Col) -> RichText {
+        let theme = crate::theme::current();
+        let r = &self.results[i];
+        let number = |n: i64| {
+            let text = if n > 0 { n.to_string() } else { "-".into() };
+            RichText::new(text).monospace()
+        };
+        match column {
+            Col::Num => RichText::new(r.num.to_string()).weak(),
+            Col::Payload => RichText::new(&r.payload).monospace(),
+            Col::Status => {
+                number(r.status).color(crate::theme::status_color(r.status))
+            }
+            Col::Length => number(r.length),
+            Col::Time => number(r.time),
+            Col::Anomaly => RichText::new(self.anomaly(i)).color(theme.orange),
+            Col::Match(n) => {
+                let mark = if self.matched(i, n) { "✔" } else { "" };
+                RichText::new(mark).color(theme.green)
+            }
+            Col::Extract(n) => RichText::new(self.extract(i, n)).monospace(),
+            Col::Error => RichText::new(&r.error).color(theme.red),
+        }
     }
 }
 
@@ -75,7 +175,7 @@ enum Editor {
 /// Ataque en marcha. Soltarlo lo detiene.
 struct Run {
     cancel: watch::Sender<bool>,
-    rx: Receiver<IntruderResult>,
+    rx: Receiver<(IntruderResult, Analysis)>,
     stopping: bool,
 }
 
@@ -83,6 +183,8 @@ struct Run {
 struct Loaded {
     attack: IntruderAttack,
     results: Vec<Arc<IntruderResult>>,
+    grep: GrepConfig,
+    analysis: Vec<Analysis>,
 }
 
 /// Operación sobre los ataques guardados.
@@ -146,16 +248,23 @@ pub struct IntruderTab {
     big_counts: HashMap<usize, usize>,
     wordlist_rx: Option<(usize, Option<Rx<(String, bool)>>)>,
     pool: PoolConfig,
+    grep: GrepConfig,
 
     run: Option<Run>,
     results: Vec<Arc<IntruderResult>>,
+    analysis: Vec<Analysis>,
+    /// Patrones con los que se calculó `analysis`.
+    applied: GrepConfig,
+    analysis_rx: Option<Receiver<(GrepConfig, Vec<Analysis>)>>,
+    anomalies: Vec<Option<String>>,
+    only_odd: bool,
     total: usize,
     started: Option<Instant>,
     /// Duración del último ataque, una vez terminado.
     took: Option<Duration>,
 
     filter: String,
-    sort: (usize, bool),
+    sort: (Col, bool),
     /// Índices de `results` visibles, ya filtrados y ordenados.
     view: Vec<usize>,
     /// Cuántos resultados había al calcular la vista.
@@ -195,13 +304,19 @@ impl IntruderTab {
             big_counts: HashMap::new(),
             wordlist_rx: None,
             pool: PoolConfig::default(),
+            grep: GrepConfig::default(),
             run: None,
             results: Vec::new(),
+            analysis: Vec::new(),
+            applied: GrepConfig::default(),
+            analysis_rx: None,
+            anomalies: Vec::new(),
+            only_odd: false,
             total: 0,
             started: None,
             took: None,
             filter: String::new(),
-            sort: (0, true),
+            sort: (Col::Num, true),
             view: Vec::new(),
             view_len: 0,
             view_dirty: true,
@@ -334,11 +449,12 @@ impl IntruderTab {
             "maxRetries": self.pool.max_retries,
             "followRedirects": self.pool.follow_redirects,
             "record": self.pool.record,
+            "grep": self.grep,
         })
     }
 
     fn apply_load(&mut self, loaded: Loaded) {
-        let Loaded { attack, results } = loaded;
+        let Loaded { attack, results, grep, analysis } = loaded;
         let c = &attack.config;
         let get = |key: &str| c[key].as_str().unwrap_or_default().to_string();
         self.clear_results();
@@ -354,6 +470,9 @@ impl IntruderTab {
         let n = results.len();
         self.total = n.max(usize::try_from(attack.total).unwrap_or(0));
         self.results = results;
+        self.analysis = analysis;
+        self.applied = grep.clone();
+        self.grep = grep;
         if n > 0 {
             self.sub_tab = SubTab::Results;
         }
@@ -376,6 +495,9 @@ impl IntruderTab {
     fn clear_results(&mut self) {
         self.run = None;
         self.results.clear();
+        self.analysis.clear();
+        self.analysis_rx = None;
+        self.anomalies.clear();
         self.total = 0;
         self.started = None;
         self.took = None;
@@ -393,6 +515,7 @@ impl IntruderTab {
         self.headers.clear();
         self.body.clear();
         self.payloads.clear();
+        self.grep = GrepConfig::default();
         self.attack_type = AttackType::Targeted;
         self.sub_tab = SubTab::Positions;
     }
@@ -440,7 +563,9 @@ impl IntruderTab {
             body: self.body.clone(),
             payloads: self.payloads.iter().take(positions).cloned().collect(),
             pool: self.pool.clone(),
+            grep: self.grep.clone(),
         };
+        self.applied = self.grep.clone();
         let (cancel, stop) = watch::channel(false);
         let (tx, rx) = channel();
         self.run = Some(Run { cancel, rx, stopping: false });
@@ -475,7 +600,10 @@ impl IntruderTab {
         let Some(run) = &self.run else { return };
         loop {
             match run.rx.try_recv() {
-                Ok(r) => self.results.push(Arc::new(r)),
+                Ok((r, analysis)) => {
+                    self.results.push(Arc::new(r));
+                    self.analysis.push(analysis);
+                }
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => break,
             }
@@ -514,7 +642,38 @@ impl IntruderTab {
                 None => {}
             }
         }
+        if let Some((applied, analysis)) = take(&mut self.analysis_rx) {
+            self.applied = applied;
+            self.analysis = analysis;
+            self.view_dirty = true;
+        }
         self.drain_run(ctx);
+    }
+
+    /// Recalcula las columnas de los resultados ya recibidos con los patrones
+    /// actuales, fuera del hilo de la UI.
+    fn reanalyze(&mut self, ctx: &AppCtx) {
+        let (config, results) = (self.grep.clone(), self.results.clone());
+        let (tx, rx) = channel();
+        self.analysis_rx = Some(rx);
+        let _ = ctx.cmd.send(UiCommand::Run(Box::new(move |_, sink| {
+            Box::pin(async move {
+                let work = move || {
+                    let analysis = Grep::new(&config).analyze_all(&results);
+                    let _ = tx.send((config, analysis));
+                };
+                let _ = tokio::task::spawn_blocking(work).await;
+                sink.send(UiEvent::Repaint);
+            })
+        })));
+    }
+
+    fn rows(&self) -> Rows<'_> {
+        Rows {
+            results: &self.results,
+            analysis: &self.analysis,
+            anomalies: &self.anomalies,
+        }
     }
 
     fn add_words(&mut self, index: usize, text: &str, lossy: bool) {
@@ -545,7 +704,9 @@ impl IntruderTab {
             }
         }
         let start = Instant::now();
-        self.view = build_view(&self.results, &self.filter, self.sort);
+        let names = patterns(&self.applied.matches);
+        self.anomalies = grep::anomalies(&self.results, &self.analysis, &names);
+        self.view = self.rows().view(&self.filter, self.only_odd, self.sort);
         self.view_len = self.results.len();
         self.view_dirty = false;
         self.view_built = Some((start, start.elapsed()));
@@ -571,7 +732,12 @@ impl IntruderTab {
             .add_filter("JSON", &["json"])
             .set_file_name("intruder_results.csv");
         let Some(path) = dialog.save_file() else { return };
-        match write_export(&path, &self.results) {
+        let extra = runner::Extra {
+            config: &self.applied,
+            analysis: &self.analysis,
+            anomalies: &self.anomalies,
+        };
+        match write_export(&path, &self.results, &extra) {
             Ok(()) => self.say(format!("Resultados exportados a {}", path.display())),
             Err(e) => self.error(format!("No se pudo exportar: {e}")),
         }
@@ -808,6 +974,50 @@ impl IntruderTab {
         });
     }
 
+    // --- UI: análisis ---
+
+    fn ui_grep(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
+        ui.label(
+            "Cada línea añade una columna a los resultados. Son regex sin distinguir \
+             mayúsculas, sobre las cabeceras y el body de la respuesta.",
+        );
+        ui.add_space(6.0);
+        let field = |ui: &mut egui::Ui, title: &str, hint: &str, text: &mut String| {
+            ui.strong(title);
+            ui.add(
+                egui::TextEdit::multiline(text)
+                    .font(egui::TextStyle::Monospace)
+                    .hint_text(hint)
+                    .desired_rows(5)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.add_space(6.0);
+        };
+        let hint = "sql syntax\nroot:x:0:0\nWelcome back";
+        field(ui, "Coincidencias (✔ si aparece)", hint, &mut self.grep.matches);
+        let hint = "\"role\":\"([^\"]+)\"\n<title>(.*?)</title>";
+        let title = "Extraer (primer grupo, o todo lo que coincida)";
+        field(ui, title, hint, &mut self.grep.extracts);
+        ui.horizontal(|ui| {
+            let ready = !self.results.is_empty()
+                && self.run.is_none()
+                && self.analysis_rx.is_none()
+                && self.grep != self.applied;
+            let apply = egui::Button::new("Aplicar a los resultados actuales");
+            if ui.add_enabled(ready, apply).clicked() {
+                self.reanalyze(ctx);
+                self.sub_tab = SubTab::Results;
+            }
+            if self.analysis_rx.is_some() {
+                ui.spinner();
+            }
+        });
+        ui.weak(
+            "Las anomalías se detectan solas a partir de 5 resultados: comparan estado, \
+             longitud (sin el payload reflejado) y tiempo con el resto del ataque.",
+        );
+    }
+
     // --- UI: recursos ---
 
     fn ui_pool(&mut self, ui: &mut egui::Ui) {
@@ -940,11 +1150,18 @@ impl IntruderTab {
         ui.horizontal(|ui| {
             ui.label("Filtro:");
             let filter = egui::TextEdit::singleline(&mut self.filter)
-                .hint_text("payload, status o error…")
+                .hint_text("payload, status, extracto…")
                 .desired_width(180.0);
-            if ui.add(filter).changed() {
-                self.view_dirty = true;
-            }
+            let mut changed = ui.add(filter).changed();
+            let odd = self.anomalies.iter().flatten().count();
+            changed |= ui
+                .checkbox(&mut self.only_odd, format!("Solo anomalías ({odd})"))
+                .on_hover_text(
+                    "Estado, longitud o tiempo distintos del resto, o un patrón que \
+                     casi nadie cumple",
+                )
+                .changed();
+            self.view_dirty |= changed;
             let elapsed = self.took.or(self.started.map(|t| t.elapsed()));
             if let Some(elapsed) = elapsed {
                 let secs = elapsed.as_secs_f64();
@@ -966,31 +1183,33 @@ impl IntruderTab {
         ui.style_mut().interaction.selectable_labels = false;
         let mut sort = None;
         let mut clicked = None;
+        let columns = columns(&self.applied);
         let mut table = TableBuilder::new(ui)
             .id_salt("int_results")
             .striped(true)
             .sense(egui::Sense::click())
             .auto_shrink([false, false])
             .min_scrolled_height(0.0);
-        for (_, width) in COLUMNS {
-            table = table.column(if width == 0.0 {
+        for (_, _, width) in &columns {
+            table = table.column(if *width == 0.0 {
                 Column::remainder().at_least(80.0).clip(true)
             } else {
-                Column::initial(width).at_least(36.0).resizable(true).clip(true)
+                Column::initial(*width).at_least(36.0).resizable(true).clip(true)
             });
         }
         table
             .header(20.0, |mut header| {
-                for (i, (title, _)) in COLUMNS.iter().enumerate() {
+                for (col, title, _) in &columns {
                     header.col(|ui| {
                         let arrow = match self.sort {
-                            (c, true) if c == i => " ▲",
-                            (c, false) if c == i => " ▼",
+                            (c, true) if c == *col => " ▲",
+                            (c, false) if c == *col => " ▼",
                             _ => "",
                         };
                         let text = RichText::new(format!("{title}{arrow}")).strong();
-                        if ui.add(egui::Button::new(text).frame(false)).clicked() {
-                            sort = Some(i);
+                        let button = egui::Button::new(text).frame(false).truncate();
+                        if ui.add(button).on_hover_text(title).clicked() {
+                            sort = Some(*col);
                         }
                     });
                 }
@@ -1000,7 +1219,8 @@ impl IntruderTab {
                     let index = self.view[row.index()];
                     let Some(r) = self.results.get(index) else { return };
                     row.set_selected(self.selected == Some(index));
-                    for cell in result_cells(r) {
+                    for (col, ..) in &columns {
+                        let cell = self.rows().cell(index, *col);
                         row.col(|ui| {
                             ui.add(egui::Label::new(cell).truncate());
                         });
@@ -1012,6 +1232,10 @@ impl IntruderTab {
                     resp.context_menu(|ui| {
                         if ui.button("Enviar al Repeater").clicked() {
                             self.send_to_repeater(ctx, index);
+                            ui.close();
+                        }
+                        if ui.button("Crear hallazgo…").clicked() {
+                            ctx.send_action(finding(r));
                             ui.close();
                         }
                         if ui.button("Copiar payload").clicked() {
@@ -1047,6 +1271,11 @@ impl IntruderTab {
             ui.strong(format!("Resultado #{num}"));
             if ui.button("Enviar al Repeater").clicked() {
                 self.send_to_repeater(ctx, index);
+            }
+            if ui.button("Crear hallazgo…").clicked() {
+                if let Some(r) = self.results.get(index) {
+                    ctx.send_action(finding(r));
+                }
             }
             if ui.button("×").on_hover_text("Cerrar").clicked() {
                 self.selected = None;
@@ -1110,8 +1339,11 @@ impl From<IntruderAttack> for Loaded {
             .enumerate()
             .filter_map(|(i, v)| IntruderResult::from_json(v, i + 1))
             .map(Arc::new)
-            .collect();
-        Self { attack, results }
+            .collect::<Vec<_>>();
+        let grep: GrepConfig =
+            serde_json::from_value(attack.config["grep"].clone()).unwrap_or_default();
+        let analysis = Grep::new(&grep).analyze_all(&results);
+        Self { attack, results, grep, analysis }
     }
 }
 
@@ -1179,47 +1411,22 @@ fn read_wordlist(path: PathBuf) -> std::io::Result<(String, bool)> {
 }
 
 /// CSV, o JSON si la extensión lo pide.
-fn write_export(path: &Path, results: &[Arc<IntruderResult>]) -> std::io::Result<()> {
+fn write_export(
+    path: &Path,
+    results: &[Arc<IntruderResult>],
+    extra: &runner::Extra,
+) -> std::io::Result<()> {
     let json = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"));
     let text =
-        if json { runner::export_json(results) } else { runner::export_csv(results) };
+        if json { runner::export_json(results, extra) } else { runner::export_csv(results, extra) };
     std::fs::write(path, text)
 }
 
-fn build_view(
-    results: &[Arc<IntruderResult>],
-    filter: &str,
-    (column, ascending): (usize, bool),
-) -> Vec<usize> {
-    let filter = filter.to_lowercase();
-    let matches = |r: &IntruderResult| {
-        filter.is_empty()
-            || r.payload.to_lowercase().contains(&filter)
-            || r.status.to_string().contains(&filter)
-            || r.error.to_lowercase().contains(&filter)
-    };
-    let mut view: Vec<usize> =
-        (0..results.len()).filter(|&i| matches(&results[i])).collect();
-    view.sort_by(|&a, &b| {
-        let order = compare(&results[a], &results[b], column);
-        if ascending { order } else { order.reverse() }
-    });
-    view
-}
-
-fn result_cells(r: &IntruderResult) -> [RichText; 6] {
-    let number = |n: i64| {
-        let text = if n > 0 { n.to_string() } else { "-".into() };
-        RichText::new(text).monospace()
-    };
-    [
-        RichText::new(r.num.to_string()).weak(),
-        RichText::new(&r.payload).monospace(),
-        number(r.status).color(crate::theme::status_color(r.status)),
-        number(r.length),
-        number(r.time),
-        RichText::new(&r.error).color(crate::theme::current().red),
-    ]
+/// Acción que abre un hallazgo con este resultado como evidencia.
+fn finding(r: &IntruderResult) -> TabAction {
+    let note = format!("Payload: {}", r.payload);
+    TabAction::finding(&r.request.method, &r.request.url, &r.request.headers,
+                       r.request.body.as_deref(), &r.response, note)
 }
 
 fn request_text(r: &IntruderResult) -> String {
@@ -1417,6 +1624,7 @@ impl Tab for IntruderTab {
                     for (id, label) in [
                         (SubTab::Positions, "Posiciones".to_string()),
                         (SubTab::Payloads, "Payloads".to_string()),
+                        (SubTab::Grep, "Análisis".to_string()),
                         (SubTab::Pool, "Recursos".to_string()),
                         (SubTab::Results, results),
                     ] {
@@ -1427,6 +1635,7 @@ impl Tab for IntruderTab {
                 match self.sub_tab {
                     SubTab::Positions => self.ui_positions(ui),
                     SubTab::Payloads => self.ui_payloads(ui, ctx),
+                    SubTab::Grep => self.ui_grep(ui, ctx),
                     SubTab::Pool => self.ui_pool(ui),
                     SubTab::Results => self.ui_results(ui, ctx),
                 }
@@ -1504,9 +1713,23 @@ mod tests {
     #[test]
     fn view_sorts_and_filters() {
         let rows = [result(2, "b", 404), result(1, "a", 200), result(3, "c", 200)];
-        assert_eq!(build_view(&rows, "", (0, true)), [1, 0, 2]);
-        assert_eq!(build_view(&rows, "", (1, false)), [2, 0, 1]);
-        assert_eq!(build_view(&rows, "200", (0, true)), [1, 2]);
+        let analysis = ["x", "z", "y"].map(|e| Analysis {
+            matches: vec![e == "z"],
+            extracts: vec![e.into()],
+            net_length: 0,
+        });
+        let odd = [None, Some("estado 200".into()), None];
+        let rows = Rows { results: &rows, analysis: &analysis, anomalies: &odd };
+        assert_eq!(rows.view("", false, (Col::Num, true)), [1, 0, 2]);
+        assert_eq!(rows.view("", false, (Col::Payload, false)), [2, 0, 1]);
+        assert_eq!(rows.view("200", false, (Col::Num, true)), [1, 2]);
+        assert_eq!(rows.view("", false, (Col::Extract(0), true)), [0, 2, 1]);
+        assert_eq!(rows.view("", false, (Col::Match(0), false))[0], 1);
+        assert_eq!(rows.view("y", false, (Col::Num, true)), [2]);
+        assert_eq!(rows.view("", true, (Col::Num, true)), [1]);
+        // Con el análisis a medias no falla.
+        let half = Rows { analysis: &analysis[..1], anomalies: &[], ..rows };
+        assert_eq!(half.view("", false, (Col::Extract(4), true)).len(), 3);
     }
 
     #[test]
@@ -1559,6 +1782,7 @@ mod tests {
         tab.payloads =
             vec![PayloadConfig { items: "1\n2".into(), ..Default::default() }];
         tab.pool.concurrency = 7;
+        tab.grep.extracts = "te(.)to".into();
         let saved = serde_json::to_string(&tab.config()).unwrap();
         let row = json!({"payload": "1", "status": 200, "response": "texto"});
         let mut other = IntruderTab::new();
@@ -1567,6 +1791,7 @@ mod tests {
         assert_eq!((other.results.len(), other.total), (1, 1));
         assert!(other.sub_tab == SubTab::Results);
         assert_eq!(response_text(&other.results[0]), "texto");
+        assert_eq!(other.analysis[0].extracts, ["x"]);
     }
 
     #[test]
@@ -1611,7 +1836,10 @@ mod tests {
             tab.pool.random_delay = random;
             render(|ui, ctx| tab.ui(ui, ctx));
         }
+        tab.sub_tab = SubTab::Grep;
+        render(|ui, ctx| tab.ui(ui, ctx));
         tab.sub_tab = SubTab::Results;
+        tab.applied = GrepConfig { matches: "a\na".into(), extracts: "a".into() };
         render(|ui, ctx| tab.ui(ui, ctx));
         let _stop = running(&mut tab);
         tab.results = vec![result(1, "a", 200), result(2, "b", 0)];

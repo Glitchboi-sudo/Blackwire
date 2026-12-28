@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
+use super::grep::{Analysis, Grep, GrepConfig, patterns};
 use crate::api::ApiClient;
 use crate::models::SendRawResponse;
 use crate::rawhttp;
@@ -641,6 +642,7 @@ pub struct Attack {
     /// Una config por posición; las que falten son listas vacías.
     pub payloads: Vec<PayloadConfig>,
     pub pool: PoolConfig,
+    pub grep: GrepConfig,
 }
 
 impl Attack {
@@ -664,9 +666,10 @@ pub async fn run_attack(
     api: ApiClient,
     attack: Attack,
     mut cancel: watch::Receiver<bool>,
-    results: mpsc::Sender<IntruderResult>,
+    results: mpsc::Sender<(IntruderResult, Analysis)>,
 ) {
     let plan = attack.plan();
+    let grep = Arc::new(Grep::new(&attack.grep));
     let attack = Arc::new(attack);
     let conc = attack.pool.clamped_concurrency();
     let mut running: JoinSet<()> = JoinSet::new();
@@ -687,10 +690,12 @@ pub async fn run_attack(
             break;
         }
         let (api, attack) = (api.clone(), attack.clone());
-        let (cancel, results) = (cancel.clone(), results.clone());
+        let (cancel, results, grep) = (cancel.clone(), results.clone(), grep.clone());
         let combo = plan.get(i);
         running.spawn(async move {
-            let _ = results.send(send_one(&api, &attack, i + 1, combo, &cancel).await);
+            let r = send_one(&api, &attack, i + 1, combo, &cancel).await;
+            let analysis = grep.analyze(&r.payload, r.length, &r.response);
+            let _ = results.send((r, analysis));
         });
     }
     while running.join_next().await.is_some() {}
@@ -753,26 +758,67 @@ fn csv_field(v: &str) -> String {
     }
 }
 
+/// Columnas del análisis para exportar, alineadas con los resultados.
+pub struct Extra<'a> {
+    pub config: &'a GrepConfig,
+    pub analysis: &'a [Analysis],
+    pub anomalies: &'a [Option<String>],
+}
+
+impl Extra<'_> {
+    fn titles(&self) -> Vec<String> {
+        let matches = patterns(&self.config.matches);
+        let extracts = patterns(&self.config.extracts);
+        std::iter::once("anomaly".to_string())
+            .chain(matches.iter().map(|p| format!("match: {p}")))
+            .chain(extracts.iter().map(|p| format!("extract: {p}")))
+            .collect()
+    }
+
+    fn values(&self, i: usize) -> Vec<Value> {
+        let anomaly = self.anomalies.get(i).cloned().flatten();
+        let mut out = vec![Value::from(anomaly.unwrap_or_default())];
+        if let Some(a) = self.analysis.get(i) {
+            out.extend(a.matches.iter().map(|m| Value::from(*m)));
+            out.extend(a.extracts.iter().map(|e| Value::from(e.as_str())));
+        }
+        out
+    }
+}
+
 /// Resultados en CSV (RFC 4180), con cabecera.
-pub fn export_csv(results: &[Arc<IntruderResult>]) -> String {
-    let mut out = format!("{}\r\n", EXPORT_COLUMNS.join(","));
-    for r in results {
+pub fn export_csv(results: &[Arc<IntruderResult>], extra: &Extra) -> String {
+    let mut titles: Vec<String> = EXPORT_COLUMNS.map(String::from).to_vec();
+    titles.extend(extra.titles().iter().map(|t| csv_field(t)));
+    let mut out = format!("{}\r\n", titles.join(","));
+    for (i, r) in results.iter().enumerate() {
         let (payload, error) = (csv_field(&r.payload), csv_field(&r.error));
         let (num, status, length, time) = (r.num, r.status, r.length, r.time);
-        out.push_str(&format!("{num},{payload},{status},{length},{time},{error}\r\n"));
+        out.push_str(&format!("{num},{payload},{status},{length},{time},{error}"));
+        for value in extra.values(i) {
+            out.push(',');
+            out.push_str(&csv_field(&text(&value)));
+        }
+        out.push_str("\r\n");
     }
     out
 }
 
 /// Resultados como lista JSON, sin request ni response.
-pub fn export_json(results: &[Arc<IntruderResult>]) -> String {
+pub fn export_json(results: &[Arc<IntruderResult>], extra: &Extra) -> String {
+    let titles = extra.titles();
     let rows: Vec<Value> = results
         .iter()
-        .map(|r| {
-            json!({
+        .enumerate()
+        .map(|(i, r)| {
+            let mut row = json!({
                 "num": r.num, "payload": r.payload, "status": r.status,
                 "length": r.length, "time": r.time, "error": r.error,
-            })
+            });
+            for (title, value) in titles.iter().zip(extra.values(i)) {
+                row[title] = value;
+            }
+            row
         })
         .collect();
     serde_json::to_string_pretty(&rows).unwrap_or_default()
@@ -958,11 +1004,22 @@ mod tests {
             status: 200,
             ..Default::default()
         })];
+        let extra = Extra {
+            config: &GrepConfig { matches: "x,y".into(), extracts: "id".into() },
+            analysis: &[Analysis {
+                matches: vec![true],
+                extracts: vec!["7".into()],
+                net_length: 0,
+            }],
+            anomalies: &[Some("estado 200".into())],
+        };
         assert_eq!(
-            export_csv(&rows),
-            "num,payload,status,length,time,error\r\n1,\"a\"\",b\",200,0,0,\r\n"
+            export_csv(&rows, &extra),
+            "num,payload,status,length,time,error,anomaly,\"match: x,y\",extract: id\r\n\
+             1,\"a\"\",b\",200,0,0,,estado 200,true,7\r\n"
         );
-        let v: Value = serde_json::from_str(&export_json(&rows)).unwrap();
+        let v: Value = serde_json::from_str(&export_json(&rows, &extra)).unwrap();
+        assert_eq!((&v[0]["match: x,y"], &v[0]["extract: id"]), (&json!(true), &json!("7")));
         assert_eq!(v[0]["payload"], "a\",b");
         assert!(v[0].get("request").is_none());
     }
@@ -1002,6 +1059,7 @@ mod tests {
             body: String::new(),
             payloads: vec![list("a\nb\nc\nd")],
             pool: PoolConfig { concurrency: 2, delay_ms, ..Default::default() },
+            grep: GrepConfig::default(),
         }
     }
 
@@ -1015,7 +1073,7 @@ mod tests {
         let (_cancel, stop) = watch::channel(false);
         let (tx, rx) = mpsc::channel();
         block_on(run_attack(ApiClient::new(fake_backend()), attack(0), stop, tx));
-        let mut rows: Vec<_> = rx.iter().collect();
+        let mut rows: Vec<_> = rx.iter().map(|(r, _)| r).collect();
         rows.sort_by_key(|r| r.num);
         let payloads: Vec<_> = rows.iter().map(|r| r.payload.as_str()).collect();
         assert_eq!(payloads, ["a", "b", "c", "d"]);

@@ -29,6 +29,8 @@ pub const SECTIONS: &[NavSection] = &[
             TabId::Repeater,
             TabId::Intruder,
             TabId::Collections,
+            TabId::Authz,
+            TabId::Findings,
         ],
     },
     NavSection {

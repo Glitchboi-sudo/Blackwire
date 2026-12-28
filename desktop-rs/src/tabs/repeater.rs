@@ -16,7 +16,7 @@ use crate::ctx::{AppCtx, TabAction};
 use crate::models::{RepeaterTabData, SendRawResponse};
 use crate::rawhttp::{
     format_request, format_response, headers_to_lines, host_header, lines_to_headers,
-    parse_request,
+    parse_request, wire_body, wire_request,
 };
 use crate::widgets::{
     Axis, BodyView, CodeEditor, Highlight, split, split_message, status_badge,
@@ -27,6 +27,8 @@ use super::projects::data_revision;
 
 const PLACEHOLDER: &str = "GET https://ejemplo.com/\nHost: ejemplo.com";
 const TITLE_CHARS: usize = 28;
+/// Separa la respuesta de lo que llegó después por la misma conexión.
+const TRAILING: &str = "──── más datos en la misma conexión ────";
 
 type Reply<T> = Receiver<Result<T, String>>;
 
@@ -94,6 +96,10 @@ struct RequestTab {
     saved_raw: Option<String>,
     follow_redirects: bool,
     update_length: bool,
+    /// Enviar el texto byte a byte, sin cliente HTTP que lo corrija.
+    raw_mode: bool,
+    /// En modo crudo, los saltos de línea del body salen como CRLF.
+    crlf: bool,
 
     sending: Option<Sending>,
     /// Request al que pertenece la respuesta visible.
@@ -121,6 +127,8 @@ impl RequestTab {
             saved_raw: None,
             follow_redirects: false,
             update_length: true,
+            raw_mode: false,
+            crlf: false,
             sending: None,
             sent: None,
             response: None,
@@ -161,7 +169,12 @@ impl RequestTab {
     fn set_response(&mut self, response: Option<SendRawResponse>) {
         self.response_text = response.as_ref().map_or_else(String::new, |r| {
             let body = r.body.as_deref().unwrap_or_default();
-            format_response(r.status_code, &headers_to_lines(&r.headers), body)
+            let text =
+                format_response(r.status_code, &headers_to_lines(&r.headers), body);
+            match &r.trailing {
+                Some(extra) => format!("{text}\n\n{TRAILING}\n{extra}"),
+                None => text,
+            }
         });
         self.response = response;
     }
@@ -171,7 +184,7 @@ impl RequestTab {
             return;
         }
         if self.update_length {
-            self.raw = with_content_length(&self.raw);
+            self.raw = with_content_length(&self.raw, self.raw_mode && self.crlf);
         }
         let r = parse_request(&self.raw);
         if r.method.is_empty() || r.url.is_empty() {
@@ -179,14 +192,24 @@ impl RequestTab {
             return;
         }
         self.status.clear();
-        let payload = json!({
+        let payload = if self.raw_mode {
+            match wire_request(&self.raw, self.crlf) {
+                Ok((url, raw)) => json!({"url": url, "raw": raw, "source": "repeater"}),
+                Err(e) => {
+                    self.status = e;
+                    return;
+                }
+            }
+        } else {
+            json!({
             "method": r.method,
             "url": r.url,
             "headers": headers_payload(&r.headers_raw),
             "body": r.body,
             "follow_redirects": self.follow_redirects,
             "source": "repeater",
-        });
+            })
+        };
         let (tx, rx) = channel();
         self.sending = Some(Sending { raw: self.raw.clone(), rx });
         fetch(&ctx.cmd, tx, move |api| {
@@ -361,12 +384,25 @@ impl RequestTab {
             if ui.add_enabled(ready, send).on_hover_text("Ctrl+Enter").clicked() {
                 self.send(ctx);
             }
-            ui.checkbox(&mut self.follow_redirects, "Seguir redirects");
+            ui.add_enabled_ui(!self.raw_mode, |ui| {
+                ui.checkbox(&mut self.follow_redirects, "Seguir redirects")
+            });
             ui.checkbox(&mut self.update_length, "Actualizar Content-Length")
                 .on_hover_text(
                     "Ajusta el header al tamaño del body al enviar. Desmárcalo para \
                      mandarlo tal como está escrito.",
                 );
+            ui.checkbox(&mut self.raw_mode, "HTTP crudo").on_hover_text(
+                "Envía exactamente este texto por HTTP/1.1: sin añadir Host ni otras \
+                 cabeceras, ni rechazar un Content-Length falso o una cabecera mal \
+                 formada. Para request smuggling y parsers estrictos.",
+            );
+            if self.raw_mode {
+                ui.checkbox(&mut self.crlf, "Body con CRLF").on_hover_text(
+                    "Los saltos de línea del body salen como \\r\\n, como exigen los \
+                     chunks y un segundo request dentro del body.",
+                );
+            }
             ui.separator();
 
             let total = self.history.len();
@@ -440,6 +476,18 @@ impl RequestTab {
                 status_badge(ui, r.status_code);
                 let ms = r.elapsed.unwrap_or_default() * 1000.0;
                 ui.weak(format!("·  {ms:.0} ms  ·  {} B", r.size.unwrap_or_default()));
+                if ui.small_button("Crear hallazgo…").clicked() {
+                    let sent = parse_request(self.sent.as_deref().unwrap_or(&self.raw));
+                    let headers = Value::Object(lines_to_headers(&sent.headers_raw));
+                    ctx.send_action(TabAction::finding(
+                        &sent.method,
+                        &sent.url,
+                        &headers,
+                        Some(&sent.body),
+                        r,
+                        String::new(),
+                    ));
+                }
             }
         });
         let Some(response) = &self.response else {
@@ -452,6 +500,9 @@ impl RequestTab {
                 ui.colored_label(red, format!("Error: {error}"));
             });
             return;
+        }
+        if let Some(note) = &response.note {
+            ui.colored_label(crate::theme::current().orange, note);
         }
         redirect_chain(ui, response);
         let mut follow = false;
@@ -991,8 +1042,9 @@ fn with_host(headers: &str, url: &str) -> String {
 }
 
 /// Ajusta `Content-Length` al body sin tocar nada más del texto.
-fn with_content_length(raw: &str) -> String {
+fn with_content_length(raw: &str, crlf: bool) -> String {
     let (head, body) = split_message(raw).unwrap_or((raw, ""));
+    let length = wire_body(body, crlf).len();
     let mut lines: Vec<String> = head.split('\n').map(str::to_string).collect();
     if lines.iter().skip(1).any(|l| is_header(l, &["transfer-encoding"])) {
         return raw.to_string();
@@ -1003,7 +1055,7 @@ fn with_content_length(raw: &str) -> String {
             found = true;
             let cr = if line.ends_with('\r') { "\r" } else { "" };
             let name = line.split(':').next().unwrap_or_default();
-            *line = format!("{name}: {}{cr}", body.len());
+            *line = format!("{name}: {length}{cr}");
         }
     }
     if !found && !body.is_empty() {
@@ -1012,7 +1064,7 @@ fn with_content_length(raw: &str) -> String {
                 last.push('\r');
             }
         }
-        lines.push(format!("Content-Length: {}", body.len()));
+        lines.push(format!("Content-Length: {length}"));
     }
     lines.join("\n") + &raw[head.len()..]
 }
@@ -1377,7 +1429,12 @@ mod tests {
 
     #[test]
     fn content_length_is_the_only_thing_updated() {
-        let update = with_content_length;
+        let update = |raw: &str| with_content_length(raw, false);
+        // En modo crudo cuentan los \r que se añadirán.
+        assert_eq!(
+            with_content_length("P u\nContent-Length: 0\n\na\nb\r\nc", true),
+            "P u\nContent-Length: 7\n\na\nb\r\nc"
+        );
         assert_eq!(update("P u\nB: 1\n\nñ"), "P u\nB: 1\nContent-Length: 2\n\nñ");
         assert_eq!(update("P u\ncontent-length: 9\nB: 1\n\nab"),
             "P u\ncontent-length: 2\nB: 1\n\nab");

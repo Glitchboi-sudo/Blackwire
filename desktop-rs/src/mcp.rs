@@ -1,7 +1,8 @@
 //! Servidor MCP por stdio (`blackwire-desktop --mcp`), port de `mcp_server/`.
 //!
-//! JSON-RPC 2.0, un mensaje por línea. Expone las mismas 10 herramientas sobre
-//! el REST del backend. **Puerta de seguridad**: salvo `blackwire_status`, cada
+//! JSON-RPC 2.0, un mensaje por línea. Expone las 10 herramientas originales y las
+//! de Intruder, Collections, autorización y hallazgos (`mcp/tools.rs`) sobre el
+//! REST del backend. **Puerta de seguridad**: salvo `blackwire_status`, cada
 //! llamada consulta `/api/mcp/status` y se rechaza si la puerta está cerrada
 //! (el tráfico interceptado puede contener credenciales vivas).
 //!
@@ -15,11 +16,14 @@ use serde_json::{Map, Value, json};
 use crate::api::ApiClient;
 use crate::runtime::{Runtime, mcp_lock_path};
 
+mod tools;
+
 const PROTOCOLS: [&str; 4] = ["2025-06-18", "2025-03-26", "2024-11-05", "2025-11-25"];
 const INSTRUCTIONS: &str = "Tools to drive Blackwire, a Burp-Suite-like HTTP/HTTPS \
 intercepting proxy. Use list_recent_requests / search_requests to find traffic, \
 get_request to inspect one, and send_request to replay/modify a request \
-(Repeater). Intercepted traffic may contain live secrets — handle with care. If \
+(Repeater). run_intruder fuzzes marked positions, test_authorization replays a request \
+as other users, and create_finding records a confirmed issue with its evidence. Intercepted traffic may contain live secrets — handle with care. If \
 a tool reports the MCP gate is disabled, ask the user to enable it in the Blackwire \
 app (status bar → MCP → Enable).";
 const GATE_CLOSED: &str = "Blackwire MCP is disabled. Enable it in the Blackwire app \
@@ -116,6 +120,9 @@ fn tools() -> Vec<Value> {
         ),
         tool("current_project", "Return the active Blackwire project.", none()),
     ]
+    .into_iter()
+    .chain(tools::list())
+    .collect()
 }
 
 fn count(v: &Value) -> usize {
@@ -275,7 +282,7 @@ impl Server {
             "current_project" => {
                 Ok((self.get("/api/projects/current").await?, String::new()))
             }
-            _ => Err(format!("unknown tool: {name}")),
+            _ => self.dispatch_more(name, args).await,
         }
     }
 
@@ -445,9 +452,19 @@ mod tests {
     }
 
     #[test]
-    fn exposes_the_ten_original_tools() {
+    fn exposes_every_tool_once() {
         let r = handle(json!({"id": 2, "method": "tools/list"})).unwrap();
-        assert_eq!(count(&r["result"]["tools"]), 10);
+        let tools = r["result"]["tools"].as_array().unwrap();
+        let names: std::collections::HashSet<_> =
+            tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!((names.len(), tools.len()), (26, 26));
+        for t in tools {
+            // Lo obligatorio está descrito.
+            for key in t["inputSchema"]["required"].as_array().unwrap() {
+                let key = key.as_str().unwrap();
+                assert!(t["inputSchema"]["properties"].get(key).is_some(), "{t}");
+            }
+        }
     }
 
     #[test]

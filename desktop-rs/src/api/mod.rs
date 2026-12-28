@@ -152,6 +152,20 @@ impl ApiClient {
         Self::decode(resp).await
     }
 
+    /// GET cuyo resultado es un texto y no JSON (exports).
+    pub async fn get_text(&self, path: &str) -> Result<String, ApiError> {
+        let request = self.http.get(self.url(path)).timeout(self.timeout);
+        let resp =
+            request.send().await.map_err(|e| ApiError::Transport(e.to_string()))?;
+        let status = resp.status();
+        let body = resp.text().await.map_err(|e| ApiError::Transport(e.to_string()))?;
+        if status.is_success() {
+            Ok(body)
+        } else {
+            Err(ApiError::Server(extract_error(&body, status.as_u16())))
+        }
+    }
+
     pub async fn post<T: DeserializeOwned>(
         &self,
         path: &str,

@@ -28,6 +28,8 @@ pub const COMMANDS: &[Command] = &[
     c("go_repeater", "Go to Repeater", "Ctrl+Shift+R"),
     c("go_intruder", "Go to Intruder", ""),
     c("go_collections", "Go to Collections", ""),
+    c("go_authz", "Go to Authorization", ""),
+    c("go_findings", "Go to Findings", "Ctrl+Shift+F"),
     c("go_decoder", "Go to Decoder (Cipher/JWT)", ""),
     c("go_sensitive", "Go to Sensitive", ""),
     c("go_assets", "Go to Asset Profile", ""),

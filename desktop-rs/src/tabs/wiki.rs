@@ -206,6 +206,7 @@ Reenvía requests a mano, en pestañas independientes. Las pestañas se arrastra
 - El request se edita completo, como texto: `MÉTODO URL`, headers, línea en blanco y body. También puedes pegar uno copiado de otra herramienta (`GET /ruta HTTP/1.1` con su `Host`).
 - *Actualizar Content-Length* ajusta el header al enviar; desmárcalo para mandarlo como está escrito.
 - *Seguir redirects* los sigue automáticamente y muestra la cadena. Sin marcar, **Follow →** sigue el redirect recibido, sin llevar cookies ni credenciales a otro origen.
+- *HTTP crudo* envía exactamente lo escrito, solo por HTTP/1.1: sin añadir `Host` ni corregir cabeceras. Con *Body con CRLF* los saltos del body salen como `\r\n`, necesario para request smuggling. Si llega más de una respuesta, se muestra a continuación.
 - **◀ ▶** recorren los envíos de la pestaña. *Pretty* y *Minify* reformatean el body JSON.
 - `Ctrl+Enter` envía. `Ctrl+S` guarda la pestaña en el proyecto, con su historial; *Autoguardar* lo hace después de cada envío.
 - Al cerrar una pestaña guardada eliges si borrarla también del proyecto. Las que solo cierres se reabren desde *Guardadas*.
@@ -213,6 +214,24 @@ Reenvía requests a mano, en pestañas independientes. Las pestañas se arrastra
 ## Intruder
 
 Fuzzing automatizado: define posiciones de payload dentro de un request base y ejecuta un conjunto de valores para probar múltiples variantes. Envía un request desde el historial con clic derecho → *Enviar al Intruder* (`Ctrl+Shift+J`) y revisa los resultados por status y tamaño de respuesta.
+
+- **Análisis**: un patrón por línea. *Match* marca las respuestas que lo contienen; *Extract* añade una columna con el primer grupo capturado. Se pueden cambiar con el ataque terminado.
+- *Solo anomalías* deja las respuestas que se apartan del resto por status, longitud, tiempo o coincidencias.
+
+## Authorization
+
+Busca controles de acceso rotos (IDOR/BOLA): repite cada request con la sesión de otro usuario y sin sesión, y compara las respuestas.
+
+- Añade una identidad con la `Cookie` o el `Authorization` de otro usuario.
+- **Probar historial** usa los requests del proxy en scope; *Automático* prueba los nuevos mientras navegas. También con clic derecho → *Probar autorización*.
+- **Mismo contenido** = probable fallo; **Revisar** = parecido, decide tú; **Bloqueado** = bien protegido.
+- POST, PUT, PATCH y DELETE se omiten salvo que los incluyas: pueden modificar datos.
+
+## Findings
+
+Hallazgos con severidad, estado, textos y evidencia. Clic derecho en un request → *Crear hallazgo…*, o desde Repeater, Intruder y Authorization. La evidencia es una copia: borrar el historial no la afecta.
+
+**Exportar** genera Markdown o JSON. *Ocultar credenciales* tacha cookies, tokens y contraseñas reconocibles, pero no datos personales: revisa el archivo antes de compartirlo.
 
 ## HTTP history y Site Map
 
@@ -224,6 +243,7 @@ Fuzzing automatizado: define posiciones de payload dentro de un request base y e
 Agrupa requests en secuencias ejecutables con extracción y sustitución de variables.
 
 - Añade requests desde el historial (*Añadir a Collection*).
+- **Importar** crea una colección desde OpenAPI, Swagger, Postman o un esquema GraphQL. Los parámetros quedan como `{{nombre}}`: dales valor en **Session**.
 - **Extracción de variables**: source `body` o `header`, y `Path` con sintaxis **JSONPath** (ej. `$.data.token`).
 - **Uso**: referencia variables en requests posteriores con `{{nombre}}`.
 - Ejecuta paso a paso con **Send Next**; el panel *Variables* muestra los valores en tiempo real.
@@ -232,7 +252,9 @@ Ejemplo: Login extrae `$.token` → `{{auth_token}}`, y el siguiente request lo 
 
 ## Session Rules
 
-En la página **Session**. Automatiza la extracción de valores desde responses (o requests) mediante regex. Configura *When* (`response`/`request`), *Target* (`body`/`headers`), el patrón regex con grupo de captura y el nombre de variable. Las reglas se aplican al tráfico en scope que pasa por el proxy y a lo que envían las herramientas; el último valor se usa como `{{var}}` en Repeater, Intruder, Collections y Macros. La página muestra el *Valor actual* de cada una.
+En la página **Session**. Automatiza la extracción de valores desde responses (o requests) mediante regex. Configura *When* (`response`/`request`), *Target* (`body`/`headers`), el patrón regex con grupo de captura y el nombre de variable. Las reglas se aplican al tráfico en scope que pasa por el proxy y a lo que envían las herramientas; el último valor se usa como `{{var}}` en Repeater, Intruder, Collections y Macros. La página muestra el *Valor actual* de cada una, y permite fijar variables a mano.
+
+**Sesión automática**: elige la macro de login. Cuando un request que usa `{{variables}}` recibe un `401` (o el patrón que indiques), se ejecuta la macro y se repite el request una vez.
 
 ## Sensitive Discovery
 
@@ -266,7 +288,7 @@ Desde el menú **Archivo** o la página **Projects**: exporta el proyecto en **J
 
 ## MCP (agentes de IA)
 
-El mismo ejecutable incluye un servidor MCP por stdio: `blackwire-desktop --mcp`. Permite a un cliente de IA listar, buscar y reenviar requests.
+El mismo ejecutable incluye un servidor MCP por stdio: `blackwire-desktop --mcp`. Permite a un cliente de IA buscar y reenviar requests, lanzar Intruder, usar Collections, probar autorización y registrar hallazgos.
 
 1. **Herramientas → MCP → Copiar config** (también en la barra de estado) y pégala en la configuración de tu cliente.
 2. Activa la puerta con **Activar** en la barra de estado (`Ctrl+Shift+M`). Con la puerta cerrada, las herramientas se rechazan.

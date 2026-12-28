@@ -1,11 +1,13 @@
 //! Registro de tabs y trait común.
 
 pub mod asset_profile;
+pub mod authz;
 pub mod chepy;
 pub mod collections;
 pub mod compare;
 pub mod console;
 pub mod extensions;
+pub mod findings;
 pub mod history;
 pub mod intercept;
 pub mod intruder;
@@ -58,6 +60,8 @@ pub enum TabId {
     Session,
     MatchReplace,
     WebhookSite,
+    Authz,
+    Findings,
     /// Sub-página de Proxy.
     WebSocket,
 }
@@ -84,6 +88,8 @@ impl TabId {
         TabId::Session,
         TabId::MatchReplace,
         TabId::WebhookSite,
+        TabId::Authz,
+        TabId::Findings,
         TabId::WebSocket,
     ];
 
@@ -110,6 +116,8 @@ impl TabId {
             TabId::Session => "session",
             TabId::MatchReplace => "match_replace",
             TabId::WebhookSite => "webhook_site",
+            TabId::Authz => "authz",
+            TabId::Findings => "findings",
             TabId::WebSocket => "websocket",
         }
     }
@@ -140,6 +148,8 @@ impl TabId {
             TabId::Session => "Session",
             TabId::MatchReplace => "Match && Replace",
             TabId::WebhookSite => "Webhook.site",
+            TabId::Authz => "Authorization",
+            TabId::Findings => "Findings",
             TabId::WebSocket => "WebSocket",
         }
     }
@@ -170,6 +180,8 @@ pub struct Tabs {
     pub asset_profile: asset_profile::AssetProfileTab,
     pub match_replace: match_replace::MatchReplaceTab,
     pub webhook_site: webhook_site::WebhookSiteTab,
+    pub authz: authz::AuthzTab,
+    pub findings: findings::FindingsTab,
 }
 
 impl Tabs {
@@ -192,6 +204,8 @@ impl Tabs {
             asset_profile: asset_profile::AssetProfileTab::new(),
             match_replace: match_replace::MatchReplaceTab::new(),
             webhook_site: webhook_site::WebhookSiteTab::new(),
+            authz: authz::AuthzTab::new(),
+            findings: findings::FindingsTab::new(),
         }
     }
 
@@ -214,12 +228,14 @@ impl Tabs {
             TabId::AssetProfile => &mut self.asset_profile,
             TabId::MatchReplace => &mut self.match_replace,
             TabId::WebhookSite => &mut self.webhook_site,
+            TabId::Authz => &mut self.authz,
+            TabId::Findings => &mut self.findings,
         }
     }
 
     /// Visita cada tab una sola vez (varios `TabId` comparten la misma).
     pub fn for_each(&mut self, mut f: impl FnMut(&mut dyn Tab)) {
-        let tabs: [&mut dyn Tab; 17] = [
+        let tabs: [&mut dyn Tab; 19] = [
             &mut self.projects,
             &mut self.wiki,
             &mut self.scope,
@@ -237,6 +253,8 @@ impl Tabs {
             &mut self.asset_profile,
             &mut self.match_replace,
             &mut self.webhook_site,
+            &mut self.authz,
+            &mut self.findings,
         ];
         for tab in tabs {
             f(tab);

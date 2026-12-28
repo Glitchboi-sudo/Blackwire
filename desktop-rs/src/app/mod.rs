@@ -545,6 +545,8 @@ impl BlackwireApp {
             }
             TabAction::AddToCollection { .. } => TabId::Collections,
             TabAction::AddToMacro { .. } => TabId::Macros,
+            TabAction::AddFinding { .. } => TabId::Findings,
+            TabAction::TestAuthorization(_) => TabId::Authz,
             TabAction::Project(_) => TabId::Projects,
         };
         if target.requires_project() && self.current_project.is_none() {
@@ -600,6 +602,8 @@ impl BlackwireApp {
             "go_session_macros" => TabId::Macros,
             "go_match_replace" => TabId::MatchReplace,
             "go_webhook_site" => TabId::WebhookSite,
+            "go_authz" => TabId::Authz,
+            "go_findings" => TabId::Findings,
             _ => return self.run_action(id, ctx),
         };
         if target.requires_project() && self.current_project.is_none() {
