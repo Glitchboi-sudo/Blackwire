@@ -13,3 +13,4 @@ dist/
 build/
 packaging/blackwire-image.tar.gz
 *.md
+desktop-rs/
