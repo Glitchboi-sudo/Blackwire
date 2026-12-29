@@ -76,6 +76,30 @@ fn compute_spki(ca: &Path) -> Option<String> {
     if s.is_empty() { None } else { Some(s) }
 }
 
+/// Dirección del proxy vista desde aquí, y si está en este equipo. El proxy corre junto
+/// al backend: si escucha en todas las interfaces, se llega por la dirección de este.
+fn proxy_host(listen: &str, base_url: &str) -> (String, bool) {
+    let url = url::Url::parse(base_url).ok();
+    let backend = url.as_ref().and_then(url::Url::host_str).unwrap_or("127.0.0.1");
+    let local = matches!(backend, "127.0.0.1" | "localhost" | "[::1]");
+    let host = match listen {
+        "" | "0.0.0.0" | "::" | "0.0.0.0/0" if local => "127.0.0.1",
+        "" | "0.0.0.0" | "::" | "0.0.0.0/0" => backend,
+        other => other,
+    };
+    (host.to_string(), local)
+}
+
+/// Con el mismo perfil, Chromium reutiliza la ventana abierta y también su proxy: cada
+/// backend remoto lleva el suyo.
+fn profile_name(host: &str, port: &str, local: bool) -> String {
+    if local {
+        return "chromium-profile".into();
+    }
+    let safe = |c: char| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' };
+    format!("chromium-profile-{}-{port}", host.chars().map(safe).collect::<String>())
+}
+
 /// Lanza Chromium (u otro) apuntando al proxy host:port con su perfil dedicado.
 pub fn launch_chromium(host: &str, port: &str) -> (bool, String) {
     let Some(binary) = find_browser() else {
@@ -84,14 +108,12 @@ pub fn launch_chromium(host: &str, port: &str) -> (bool, String) {
             "No se encontró Chromium/Chrome. Instalá chromium o google-chrome.".into(),
         );
     };
-    let connect_host = match host {
-        "" | "0.0.0.0" | "::" | "0.0.0.0/0" => "127.0.0.1",
-        other => other,
-    };
+    let (connect_host, local) = proxy_host(host, crate::api::base_url());
     let profile = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
-        .join(".cache/blackwire/chromium-profile");
+        .join(".cache/blackwire")
+        .join(profile_name(&connect_host, port, local));
     let _ = std::fs::create_dir_all(&profile);
 
     let mut args: Vec<String> = vec![
@@ -102,7 +124,8 @@ pub fn launch_chromium(host: &str, port: &str) -> (bool, String) {
         "--no-default-browser-check".into(),
     ];
     let mut trust = "sin pin de CA (se ignoran TODOS los errores de cert)";
-    if let Some(ca) = resolve_ca_path() {
+    // El CA de este equipo no es el de un backend remoto.
+    if let Some(ca) = resolve_ca_path().filter(|_| local) {
         if let Some(spki) = compute_spki(&ca) {
             args.push(format!("--ignore-certificate-errors-spki-list={spki}"));
             trust = "confiando en el CA de Blackwire";
@@ -114,7 +137,25 @@ pub fn launch_chromium(host: &str, port: &str) -> (bool, String) {
     }
 
     match Command::new(&binary).args(&args).spawn() {
-        Ok(_) => (true, format!("Navegador abierto en :{port} ({trust})")),
+        Ok(_) => (true, format!("Navegador abierto en {connect_host}:{port} ({trust})")),
         Err(e) => (false, format!("No se pudo lanzar el navegador: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// El navegador no puede acabar en el proxy de otro backend.
+    #[test]
+    fn browser_uses_the_proxy_of_its_backend() {
+        let at = |listen, base| proxy_host(listen, base);
+        let here = "http://127.0.0.1:5000";
+        assert_eq!(at("0.0.0.0", here), ("127.0.0.1".into(), true));
+        assert_eq!(at("", "http://localhost:5000"), ("127.0.0.1".into(), true));
+        assert_eq!(at("", "http://10.0.0.4:5000"), ("10.0.0.4".into(), false));
+        assert_eq!(at("10.0.0.9", "http://10.0.0.4:5000"), ("10.0.0.9".into(), false));
+        assert_eq!(profile_name("127.0.0.1", "8080", true), "chromium-profile");
+        assert_eq!(profile_name("[::2]", "81", false), "chromium-profile-___2_-81");
     }
 }
