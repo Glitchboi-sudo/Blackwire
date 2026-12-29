@@ -71,7 +71,7 @@ fn create_addon(folder: &Path, name: &str) -> Result<PathBuf, String> {
     let dir = folder.join(&id);
     let manifest = json!({
         "id": id, "name": name.trim(), "version": "1.0.0",
-        "description": "Describe aquí qué hace.", "author": "", "license": "GPL-3.0",
+        "description": "Describe aquí qué hace.", "author": "", "license": "AGPL-3.0",
         "tags": [], "min_blackwire": env!("CARGO_PKG_VERSION"),
     });
     let manifest = serde_json::to_string_pretty(&manifest).unwrap_or_default();
