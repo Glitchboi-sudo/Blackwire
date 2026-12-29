@@ -45,7 +45,7 @@ EOF
 # --- .deb + .rpm via fpm ---
 # OJO: fpm exige que TODOS los flags vayan ANTES del primer argumento posicional;
 # por eso el path de entrada "." va al FINAL de cada invocación, no en los comunes.
-FPM_COMMON=(-s dir -n blackwire-desktop -v "${VERSION}" --license "AGPL-3.0"
+FPM_COMMON=(-s dir -n blackwire-desktop -v "${VERSION}" --license "AGPL-3.0-or-later"
             --vendor "Blackwire" --url "https://github.com/Glitchboi-sudo/Blackwire"
             --description "Blackwire - native HTTP/HTTPS intercepting proxy (runs its backend in Docker)."
             -C "${STAGE}")

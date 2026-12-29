@@ -74,6 +74,9 @@ Blackwire trae lo necesario para un pentest y nada más. El resto se añade con 
 código Python que lee o modifica lo que pasa por el proxy, o que agrega acciones al
 historial. No hay ninguno instalado de serie.
 
+> El catálogo llega con la 3.0, aún sin publicar en Releases. Para usarlo ya, ejecuta
+> Blackwire desde el código.
+
 En la página **Extensions**:
 
 - **Catálogo**: busca, lee el código, instala y actualiza con un clic. Sale del repositorio

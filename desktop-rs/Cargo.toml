@@ -3,7 +3,7 @@ name = "blackwire-desktop"
 version = "3.0.0"
 edition = "2024"
 description = "Blackwire: native HTTP/HTTPS intercepting proxy UI"
-license = "AGPL-3.0-only"
+license = "AGPL-3.0-or-later"
 
 [dependencies]
 anyhow = "1.0.104"
