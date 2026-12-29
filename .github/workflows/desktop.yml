@@ -34,7 +34,8 @@ jobs:
       - name: Pruebas del backend
         run: |
           docker run --rm -w /app --entrypoint python3 -e BLACKWIRE_DATA=/tmp \
-            -v "$PWD/tests:/app/tests:ro" "blackwire:${BW_VERSION}" \
+            -v "$PWD/tests:/app/tests:ro" -v "$PWD/README.md:/app/README.md:ro" \
+            -v "$PWD/desktop-rs:/app/desktop-rs:ro" "blackwire:${BW_VERSION}" \
             -m unittest discover -s tests
       - name: Exportar imagen como tarball
         run: docker save "blackwire:${BW_VERSION}" | gzip -c > blackwire-image.tar.gz

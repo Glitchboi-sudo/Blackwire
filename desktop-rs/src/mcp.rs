@@ -457,7 +457,7 @@ mod tests {
         let tools = r["result"]["tools"].as_array().unwrap();
         let names: std::collections::HashSet<_> =
             tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!((names.len(), tools.len()), (26, 26));
+        assert_eq!((names.len(), tools.len()), (27, 27));
         for t in tools {
             // Lo obligatorio está descrito.
             for key in t["inputSchema"]["required"].as_array().unwrap() {

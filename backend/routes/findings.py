@@ -49,19 +49,20 @@ async def _exchange(db, rid: int) -> dict:
 
 
 async def _add_evidence(db, fid: int, data: dict) -> int:
-    """Copia al hallazgo un request del historial (`request_id`) o uno dado."""
+    """Copia, como último paso, un request del historial (`request_id`) o uno dado."""
     rid = data.get("request_id")
     row = await _exchange(db, rid) if rid else data
     if not row.get("method") or not row.get("url"):
         raise HTTPException(status_code=400, detail="evidence needs a request")
     cursor = await db.execute(
         "INSERT INTO finding_evidence (finding_id, request_id, note, method, url, headers,"
-        " body, response_status, response_headers, response_body, created_at)"
-        " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        " body, response_status, response_headers, response_body, created_at, position)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?, (SELECT COALESCE(MAX(position), 0) + 1"
+        " FROM finding_evidence WHERE finding_id = ?))",
         (fid, rid, data.get("note") or "", row["method"], row["url"],
          json.dumps(to_dict(row.get("headers"))), row.get("body"),
          row.get("response_status"), json.dumps(to_dict(row.get("response_headers"))),
-         row.get("response_body"), datetime.now().isoformat()))
+         row.get("response_body"), datetime.now().isoformat(), fid))
     return cursor.lastrowid
 
 
@@ -76,7 +77,7 @@ async def _load(db, fid: Optional[int] = None) -> list:
     where = "WHERE finding_id = ?" if fid else ""
     cursor = await db.execute(
         f"SELECT finding_id, {', '.join(findings.EVIDENCE)} FROM finding_evidence {where}"
-        " ORDER BY id", params)
+        " ORDER BY position, id", params)
     for owner, *values in await cursor.fetchall():
         item = dict(zip(findings.EVIDENCE, values))
         for key in ("headers", "response_headers"):
@@ -172,11 +173,35 @@ async def delete_finding(fid: int):
 
 @router.post("/api/findings/{fid}/evidence")
 async def add_evidence(fid: int, data: dict = Body(...)):
+    """Añade un paso, o varios en orden con `{"evidence": [...]}` (todos o ninguno)."""
+    items = data["evidence"] if "evidence" in data else [data]
+    if not isinstance(items, list) or not items:
+        raise HTTPException(status_code=400, detail="evidence must be a non-empty list")
     async with await get_db_func() as db:
         await _touch(db, fid)
-        eid = await _add_evidence(db, fid, data)
+        ids = [await _add_evidence(db, fid, item) for item in items]
         await db.commit()
-    return {"id": eid}
+    return {"id": ids[0], "ids": ids}
+
+
+# Antes que `/evidence/{eid}`, que si no capturaría "order".
+@router.put("/api/findings/{fid}/evidence/order")
+async def order_evidence(fid: int, data: dict = Body(...)):
+    """Reordena los pasos; `ids` lleva toda la evidencia del hallazgo, una vez cada una."""
+    ids = data.get("ids")
+    async with await get_db_func() as db:
+        await _touch(db, fid)
+        cursor = await db.execute(
+            "SELECT id FROM finding_evidence WHERE finding_id = ? ORDER BY id", (fid,))
+        known = [r[0] for r in await cursor.fetchall()]
+        if (not isinstance(ids, list) or not all(isinstance(i, int) for i in ids)
+                or sorted(ids) != known):
+            raise HTTPException(
+                status_code=400, detail="ids must list every evidence of the finding once")
+        await db.executemany("UPDATE finding_evidence SET position = ? WHERE id = ?",
+                             list(enumerate(ids, 1)))
+        await db.commit()
+    return {"status": "updated"}
 
 
 @router.put("/api/findings/{fid}/evidence/{eid}")

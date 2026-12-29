@@ -8,7 +8,8 @@ autenticación.
   que devuelven el mismo contenido (IDOR/BOLA). Bajo demanda o en vivo. Lo que modifica
   datos se omite salvo que lo pidas.
 - **Findings**: hallazgos con severidad, estado y copias de los requests como evidencia.
-  Se exportan a Markdown y JSON, con las credenciales reconocibles tachadas.
+  Encadenan varios requests en orden, como pasos del ataque. Se exportan a Markdown y
+  JSON, con las credenciales reconocibles tachadas.
 - **Sesión automática**: si la sesión caduca, ejecuta tu macro de login y repite el
   request. Las variables también se fijan a mano.
 - **Intruder**: *match* y *extract* por regex, y aviso de respuestas anómalas.
@@ -16,7 +17,7 @@ autenticación.
 - **Collections**: importa OpenAPI, Swagger, Postman y esquemas GraphQL.
 - **Extensions**: *Nueva extensión…* crea una plantilla que ya funciona, y la página
   muestra las opciones sin activar, los errores de carga y si falta reiniciar el proxy.
-- **MCP**: 16 herramientas nuevas para todo lo anterior.
+- **MCP**: 17 herramientas nuevas para todo lo anterior.
 
 ## Seguridad
 

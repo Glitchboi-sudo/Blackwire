@@ -59,7 +59,7 @@ _EXPORT_TABLES = [
 _FINDING = ("title", "severity", "status", "target", "cvss", "cwe", "description",
             "steps", "impact", "remediation", "created_at", "updated_at")
 _EVIDENCE = ("note", "method", "url", "headers", "body", "response_status",
-             "response_headers", "response_body", "created_at")
+             "response_headers", "response_body", "created_at", "position")
 _EXPORT_COLUMNS = {
     "auth_identities": ("name", "headers", "created_at"),
     "project_settings": ("key", "value"),

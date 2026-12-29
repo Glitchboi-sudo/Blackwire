@@ -368,6 +368,50 @@ class FindingTests(Case):
         await self.ok("DELETE", f"/api/findings/{high}")
         self.assertEqual((await self.ok("GET", "/api/findings"))[0]["evidence_count"], 0)
 
+    async def test_evidence_is_an_ordered_chain(self) -> None:
+        fid = await self.finding()
+        path = f"/api/findings/{fid}/evidence"
+        two = [(await self.capture(url=f"https://h/{n}"))["id"] for n in ("b", "c")]
+        res = await self.ok("POST", path, json={
+            "evidence": [{"request_id": r} for r in reversed(two)]})
+
+        async def paths() -> list:
+            steps = (await self.ok("GET", f"/api/findings/{fid}"))["evidence"]
+            return [(e["id"], e["url"].split("/")[-1][:5]) for e in steps]
+
+        steps = await paths()
+        self.assertEqual([p for _, p in steps], ["login", "c", "b"])
+        self.assertEqual([i for i, _ in steps[1:]], res["ids"])
+        first, c, b = (i for i, _ in steps)
+        await self.ok("PUT", f"{path}/order", json={"ids": [b, first, c]})
+        self.assertEqual([p for _, p in await paths()], ["b", "login", "c"])
+        text = (await self.api.get("/api/findings/export")).text
+        marks = ["step 1 of 3", "GET https://h/b", "step 2 of 3", "/login", "step 3 of 3",
+                 "GET https://h/c"]
+        at = [text.index(m) for m in marks]
+        self.assertEqual(at, sorted(at))
+
+        for bad in ([b, first], [b, first, c, c], [b, first, 999], None, ["x"]):
+            res = await self.api.put(f"{path}/order", json={"ids": bad})
+            self.assertEqual(res.status_code, 400, bad)
+        # Todos o ninguno.
+        res = await self.api.post(path, json={
+            "evidence": [{"request_id": two[0]}, {"request_id": 999}]})
+        self.assertEqual(res.status_code, 404)
+        self.assertEqual((await self.api.post(path, json={"evidence": []})).status_code, 400)
+        # Lo nuevo va al final, también tras quitar un paso, y el proyecto conserva el orden.
+        await self.ok("DELETE", f"{path}/{first}")
+        await self.ok("POST", path, json={"request_id": two[0]})
+        self.assertEqual([p for _, p in await paths()], ["b", "c", "b"])
+        x, y, z = (i for i, _ in await paths())
+        await self.ok("PUT", f"{path}/order", json={"ids": [y, x, z]})
+        data = await self.ok("GET", "/api/projects/a/export")
+        data["project_name"] = "chain"
+        await self.ok("POST", "/api/projects/import", json=data)
+        await self.api.post("/api/projects/chain/select")
+        fid = (await self.ok("GET", "/api/findings"))[0]["id"]
+        self.assertEqual([p for _, p in await paths()], ["c", "b", "b"])
+
     async def test_project_export_round_trip(self) -> None:
         await self.finding()
         await self.ok("POST", "/api/authz/identities",

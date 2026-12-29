@@ -514,9 +514,13 @@ impl AuthzTab {
             if ui.button("Crear hallazgo…").clicked() {
                 let mut evidence = vec![json!({
                     "request_id": row.request_id, "note": "Original request",
+                    "method": row.method, "url": row.url,
                 })];
                 evidence.extend(a.request_id.map(|id| {
-                    json!({"request_id": id, "note": format!("Replayed as: {}", a.identity)})
+                    json!({
+                        "request_id": id, "note": format!("Replayed as: {}", a.identity),
+                        "method": row.method, "url": row.url,
+                    })
                 }));
                 let path = rawhttp::split_url(&row.url).1;
                 let path = path.split('?').next().unwrap_or_default();

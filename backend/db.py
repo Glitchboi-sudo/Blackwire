@@ -88,7 +88,7 @@ async def init_db(name: str):
             request_id INTEGER, note TEXT DEFAULT '', method TEXT NOT NULL,
             url TEXT NOT NULL, headers TEXT NOT NULL DEFAULT '{}', body TEXT,
             response_status INTEGER, response_headers TEXT, response_body TEXT,
-            created_at TEXT NOT NULL)""")
+            created_at TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0)""")
         await db.execute("""CREATE TABLE IF NOT EXISTS filter_presets (
             id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
             query TEXT NOT NULL, ast_json TEXT NOT NULL, created_at TEXT NOT NULL)""")
@@ -128,6 +128,7 @@ async def init_db(name: str):
             ("requests", "response_size INTEGER"),
             ("requests", "mime TEXT"),
             ("collection_items", "name TEXT DEFAULT ''"),
+            ("finding_evidence", "position INTEGER NOT NULL DEFAULT 0"),
         ):
             cursor = await db.execute(f"PRAGMA table_info({table})")
             known = {r[1] for r in await cursor.fetchall()}

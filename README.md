@@ -190,8 +190,8 @@ pueda leerlo:
 }
 ```
 
-`severity`: `critical`, `high`, `medium`, `low`, `info`. `status`: `open`, `confirmed`,
-`fixed`, `accepted`, `false_positive`. Con `redacted` se tachan las credenciales
+`evidence` son los pasos del ataque, en orden. `severity`: `critical`, `high`, `medium`,
+`low`, `info`. `status`: `open`, `confirmed`, `fixed`, `accepted`, `false_positive`. Con `redacted` se tachan las credenciales
 reconocibles; revisa el archivo antes de compartirlo.
 
 ## Contribuir

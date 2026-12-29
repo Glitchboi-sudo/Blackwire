@@ -6,7 +6,7 @@ pub mod sitemap;
 pub mod websocket;
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -25,6 +25,7 @@ use crate::settings::Layout;
 use crate::widgets::{Axis, BodyView, Kind, method_label, split, status_badge};
 
 use super::Tab;
+use super::findings::history_evidence;
 use super::projects::data_revision;
 
 const DEBOUNCE: Duration = Duration::from_millis(400);
@@ -113,6 +114,16 @@ const ROW_MENU: &[(&str, RowAction)] = &[
     ("Render en navegador", RowAction::Render),
     ("Replay en navegador", RowAction::Replay),
 ];
+
+/// Abre el diálogo de hallazgo con estos requests como pasos.
+fn add_finding<'a>(ctx: &AppCtx, rows: impl IntoIterator<Item = &'a RequestSummary>) {
+    let evidence: Vec<_> = rows.into_iter().map(history_evidence).collect();
+    ctx.send_action(TabAction::AddFinding {
+        title: String::new(),
+        target: evidence.first().and_then(|e| e["url"].as_str()).unwrap_or_default().into(),
+        evidence,
+    });
+}
 
 /// Menú contextual de una fila del historial o del Site Map.
 fn row_menu(ui: &mut egui::Ui, row: &RequestSummary) -> Option<RowAction> {
@@ -290,6 +301,9 @@ pub struct HistoryTab {
     dialog: Dialog,
 
     selected_id: Option<i64>,
+    /// Marcados para encadenarlos en un hallazgo. Sobreviven a filtros y páginas; el
+    /// orden por id es el cronológico.
+    marked: BTreeMap<i64, RequestSummary>,
     scroll_to_selected: bool,
     detail: Option<Detail>,
     detail_error: Option<String>,
@@ -341,6 +355,7 @@ impl HistoryTab {
             builder_open: false,
             dialog: Dialog::None,
             selected_id: None,
+            marked: BTreeMap::new(),
             scroll_to_selected: false,
             detail: None,
             detail_error: None,
@@ -509,14 +524,9 @@ impl HistoryTab {
             RowAction::Annotate => self.annotate(id, Field::Tags),
             RowAction::Finding => {
                 let row = self.rows.iter().find(|r| r.id == id);
-                ctx.send_action(TabAction::AddFinding {
-                    title: String::new(),
-                    target: row.map(|r| r.url.clone()).unwrap_or_default(),
-                    evidence: vec![json!({
-                        "request_id": id,
-                        "note": row.map(|r| r.notes.clone()).unwrap_or_default(),
-                    })],
-                });
+                if let Some(row) = row {
+                    add_finding(ctx, [row]);
+                }
             }
             RowAction::Authz => ctx.send_action(TabAction::TestAuthorization(id)),
             RowAction::ToggleSave => self.change(ctx, move |api| {
@@ -525,6 +535,7 @@ impl HistoryTab {
                 })
             }),
             RowAction::Delete => {
+                self.marked.remove(&id);
                 if self.selected_id == Some(id) {
                     self.selected_id = None;
                     self.detail = None;
@@ -680,6 +691,7 @@ impl HistoryTab {
             ui.selectable_value(&mut self.show_sitemap, true, "Site Map");
             ui.separator();
             self.paging(ui, ctx);
+            self.marked_bar(ui, ctx);
         });
         if self.show_sitemap {
             let event = self.sitemap.show(
@@ -697,6 +709,38 @@ impl HistoryTab {
         } else {
             self.table(ui, ctx);
         }
+    }
+
+    fn marked_bar(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
+        if self.marked.is_empty() {
+            return;
+        }
+        ui.separator();
+        ui.strong(format!("{} marcados", self.marked.len()));
+        let hint = "Encadenarlos, en orden, como evidencia de un hallazgo";
+        if ui.button("Crear hallazgo…").on_hover_text(hint).clicked() {
+            add_finding(ctx, self.marked.values());
+        }
+        if ui.button("Desmarcar").clicked() {
+            self.marked.clear();
+        }
+    }
+
+    /// Marca o desmarca una fila visible.
+    fn toggle_mark(&mut self, id: i64) {
+        if self.marked.remove(&id).is_none() {
+            let row = self.rows.iter().find(|r| r.id == id);
+            self.marked.extend(row.map(|r| (id, r.clone())));
+        }
+    }
+
+    /// Marca las filas visibles entre la seleccionada y `id`.
+    fn mark_range(&mut self, id: i64) {
+        let at = |id| self.rows.iter().position(|r| r.id == id);
+        let Some(to) = at(id) else { return };
+        let from = self.selected_id.and_then(at).unwrap_or(to);
+        let range = &self.rows[from.min(to)..=from.max(to)];
+        self.marked.extend(range.iter().map(|r| (r.id, r.clone())));
     }
 
     fn filter_bar(&mut self, ui: &mut egui::Ui, ctx: &AppCtx) {
@@ -938,10 +982,11 @@ impl HistoryTab {
         // Si las etiquetas fueran seleccionables se quedarían con el clic.
         ui.style_mut().interaction.selectable_labels = false;
         let mut clicked = None;
+        let mut toggled = None;
         let mut action = None;
         let mut sort = self.sort;
         let selected = self.selected_id;
-        let rows = &self.rows;
+        let (rows, marked) = (&self.rows, &self.marked);
 
         use egui_extras::Column as Col;
         let mut table = egui_extras::TableBuilder::new(ui)
@@ -949,7 +994,7 @@ impl HistoryTab {
             .striped(true)
             .sense(egui::Sense::click())
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-            .column(Col::initial(60.0).at_least(40.0).resizable(true))
+            .column(Col::initial(84.0).at_least(60.0).resizable(true))
             .column(Col::initial(75.0).at_least(50.0).resizable(true))
             .column(Col::initial(60.0).at_least(45.0).resizable(true))
             .column(Col::remainder().at_least(150.0).clip(true))
@@ -988,6 +1033,12 @@ impl HistoryTab {
                     let r = &rows[row.index()];
                     row.set_selected(selected == Some(r.id));
                     row.col(|ui| {
+                        let mut on = marked.contains_key(&r.id);
+                        let hint = "Marcar para encadenar en un hallazgo (Ctrl+clic; \
+                                    Mayús+clic marca un rango)";
+                        if ui.checkbox(&mut on, "").on_hover_text(hint).clicked() {
+                            toggled = Some(r.id);
+                        }
                         let star = if r.saved { " ★" } else { "" };
                         let note = if r.notes.is_empty() { "" } else { " ✎" };
                         let label = ui.weak(format!("{}{star}{note}", r.id));
@@ -1032,7 +1083,16 @@ impl HistoryTab {
             sort_rows(&mut self.rows, sort.0, sort.1);
             self.revision += 1;
         }
+        if let Some(id) = toggled {
+            self.toggle_mark(id);
+        }
         if let Some(id) = clicked {
+            let keys = ui.input(|i| i.modifiers);
+            if keys.shift {
+                return self.mark_range(id);
+            } else if keys.command {
+                return self.toggle_mark(id);
+            }
             // Soltar el foco del filtro para que funcionen las flechas.
             ui.memory_mut(|m| m.stop_text_input());
             self.select(ctx, id);
@@ -1165,6 +1225,7 @@ impl HistoryTab {
         match std::mem::replace(&mut self.dialog, Dialog::None) {
             Dialog::None => {}
             Dialog::ConfirmClear => {
+                self.marked.clear();
                 self.selected_id = None;
                 self.detail = None;
                 self.page = 1;
@@ -1419,6 +1480,28 @@ mod tests {
 
     fn ids(tab: &HistoryTab) -> Vec<i64> {
         tab.rows.iter().map(|r| r.id).collect()
+    }
+
+    #[test]
+    fn marks_survive_the_filter_and_stay_in_order() {
+        let (ctx, _rx) = context();
+        let mut tab = HistoryTab::new();
+        let marked = |tab: &HistoryTab| tab.marked.keys().copied().collect::<Vec<_>>();
+        tab.on_search(&ctx, Ok(found(&[9, 8, 7, 6], 4, 9)));
+        tab.selected_id = Some(9);
+        tab.mark_range(7);
+        tab.toggle_mark(8);
+        assert_eq!(marked(&tab), [7, 9]);
+        tab.on_search(&ctx, Ok(found(&[3, 2], 2, 9)));
+        tab.toggle_mark(3);
+        assert_eq!(marked(&tab), [3, 7, 9]);
+        add_finding(&ctx, tab.marked.values());
+        let actions = ctx.actions.lock().unwrap();
+        let Some(TabAction::AddFinding { evidence, .. }) = actions.last() else {
+            panic!("sin acción");
+        };
+        let ids: Vec<_> = evidence.iter().map(|e| e["request_id"].as_i64()).collect();
+        assert_eq!(ids, [Some(3), Some(7), Some(9)]);
     }
 
     #[test]

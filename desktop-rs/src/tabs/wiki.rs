@@ -231,6 +231,12 @@ Busca controles de acceso rotos (IDOR/BOLA): repite cada request con la sesión 
 
 Hallazgos con severidad, estado, textos y evidencia. Clic derecho en un request → *Crear hallazgo…*, o desde Repeater, Intruder y Authorization. La evidencia es una copia: borrar el historial no la afecta.
 
+Un hallazgo puede **encadenar varios requests en orden**, por ejemplo login → crear recurso → leerlo como otro usuario:
+
+- En el hallazgo, *Añadir requests…*: busca en el historial y haz clic en cada uno en el orden del ataque.
+- En el historial, marca las casillas (Ctrl+clic, o Mayús+clic para un rango) y pulsa *Crear hallazgo…*. Las marcas se conservan al cambiar de filtro y salen en orden cronológico.
+- ▲ ▼ cambian el orden y la nota explica qué demuestra cada paso. El export numera los pasos.
+
 **Exportar** genera Markdown o JSON. *Ocultar credenciales* tacha cookies, tokens y contraseñas reconocibles, pero no datos personales: revisa el archivo antes de compartirlo.
 
 ## HTTP history y Site Map

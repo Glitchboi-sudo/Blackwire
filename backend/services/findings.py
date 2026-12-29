@@ -122,8 +122,10 @@ def to_markdown(findings: List[dict], project: str, hide: bool) -> str:
                           ("Impact", "impact"), ("Remediation", "remediation")):
             if f[key]:
                 out += ["", f"### {name}", "", f[key].strip()]
+        total = len(f["evidence"])
         for i, e in enumerate(f["evidence"], 1):
-            out += ["", f"### Evidence {i}", ""]
+            step = f": step {i} of {total}" if total > 1 else ""
+            out += ["", f"### Evidence{step}", ""]
             if e["note"]:
                 out += [e["note"].strip(), ""]
             out += [_fence(_message(f"{e['method']} {e['url']}", e["headers"], e["body"]))]

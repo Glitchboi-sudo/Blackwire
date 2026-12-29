@@ -139,8 +139,8 @@ pub(super) fn list() -> Vec<Value> {
         ),
         tool(
             "create_finding",
-            "Record a finding. `request_ids` are history requests copied as evidence. \
-             Text fields accept Markdown.",
+            "Record a finding. `request_ids` are history requests copied as evidence: \
+             the steps of the attack, in order. Text fields accept Markdown.",
             schema(new_finding, &["title", "severity"]),
         ),
         tool(
@@ -150,10 +150,21 @@ pub(super) fn list() -> Vec<Value> {
         ),
         tool(
             "add_finding_evidence",
-            "Copy a history request into a finding, with a note on what it proves.",
+            "Copy a history request into a finding as its last step, with a note on what \
+             it proves.",
             schema(
                 json!({"finding_id": id(), "request_id": id(), "note": text()}),
                 &["finding_id", "request_id"],
+            ),
+        ),
+        tool(
+            "order_finding_evidence",
+            "Reorder the evidence steps of a finding. `evidence_ids` lists all of them \
+             (the `id` of each evidence in get_finding), in the new order.",
+            schema(
+                json!({"finding_id": id(),
+                       "evidence_ids": {"type": "array", "items": id()}}),
+                &["finding_id", "evidence_ids"],
             ),
         ),
         tool(
@@ -410,6 +421,12 @@ impl Server {
                 let body = json!({"request_id": rid, "note": text(args, "note")});
                 let path = format!("/api/findings/{id}/evidence");
                 Ok((self.post(&path, &body).await?, format!("{rid} -> finding {id}")))
+            }
+            "order_finding_evidence" => {
+                let id = number(args, "finding_id")?;
+                let path = format!("/api/findings/{id}/evidence/order");
+                let body = json!({ "ids": args.get("evidence_ids") });
+                Ok((self.put(&path, &body).await?, format!("id={id}")))
             }
             "export_findings" => {
                 let format = if text(args, "format") == "json" { "json" } else { "md" };

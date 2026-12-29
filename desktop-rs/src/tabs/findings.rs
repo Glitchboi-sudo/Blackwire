@@ -10,8 +10,9 @@ use serde_json::{Value, json};
 use crate::api::ApiClient;
 use crate::bridge::fetch;
 use crate::ctx::{AppCtx, TabAction};
+use crate::models::{RequestSummary, SearchResponse};
 use crate::rawhttp;
-use crate::widgets::{Axis, BodyView, split};
+use crate::widgets::{Axis, BodyView, method_label, split, status_badge};
 
 use super::Tab;
 use super::collections::{Call, ListTable, Notice, Rx, confirm, show_notice, take, take_done};
@@ -140,6 +141,238 @@ struct Draft {
     evidence: Vec<Value>,
 }
 
+/// Línea de la lista de pasos.
+struct Step {
+    method: String,
+    url: String,
+    status: Option<i64>,
+    note: String,
+}
+
+impl Step {
+    /// Paso de una evidencia que aún no se ha guardado.
+    fn of(evidence: &Value) -> Self {
+        let text = |key: &str| evidence[key].as_str().unwrap_or_default().to_string();
+        let mut url = text("url");
+        if url.is_empty() {
+            url = format!("Request {}", evidence["request_id"]);
+        }
+        let status = evidence["response_status"].as_i64();
+        Self { method: text("method"), url, status, note: text("note") }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum StepOp {
+    Select(usize),
+    /// Intercambiar dos pasos vecinos.
+    Swap(usize, usize),
+    Remove(usize),
+}
+
+impl StepOp {
+    /// La aplica a una lista que solo existe en memoria.
+    fn apply<T>(self, list: &mut Vec<T>) {
+        match self {
+            Self::Select(_) => {}
+            Self::Swap(a, b) => list.swap(a, b),
+            Self::Remove(i) => drop(list.remove(i)),
+        }
+    }
+}
+
+/// Pasos numerados, con botones para moverlos.
+fn steps_ui(
+    ui: &mut egui::Ui,
+    id: &str,
+    steps: &[Step],
+    selected: Option<usize>,
+    removable: bool,
+    height: f32,
+) -> Option<StepOp> {
+    let mut op = None;
+    let area = egui::ScrollArea::vertical().id_salt(id).max_height(height);
+    area.auto_shrink([false, true]).show(ui, |ui| {
+        for (i, step) in steps.iter().enumerate() {
+            ui.push_id(i, |ui| {
+                ui.horizontal(|ui| {
+                    let up = ui.add_enabled(i > 0, egui::Button::new("▲").small());
+                    if up.on_hover_text("Antes").clicked() {
+                        op = Some(StepOp::Swap(i - 1, i));
+                    }
+                    let more = i + 1 < steps.len();
+                    let down = ui.add_enabled(more, egui::Button::new("▼").small());
+                    if down.on_hover_text("Después").clicked() {
+                        op = Some(StepOp::Swap(i, i + 1));
+                    }
+                    if removable && ui.small_button("✕").on_hover_text("Quitar").clicked()
+                    {
+                        op = Some(StepOp::Remove(i));
+                    }
+                    ui.strong(format!("{}.", i + 1));
+                    method_label(ui, &step.method);
+                    status_badge(ui, step.status);
+                    let text = if step.note.is_empty() {
+                        step.url.clone()
+                    } else {
+                        format!("{}  ·  {}", step.url, step.note)
+                    };
+                    let row = egui::Button::selectable(selected == Some(i), text);
+                    if ui.add(row.truncate()).clicked() {
+                        op = Some(StepOp::Select(i));
+                    }
+                });
+            });
+        }
+    });
+    op
+}
+
+/// Selector de requests del historial para encadenarlos en un hallazgo.
+struct Picker {
+    finding: i64,
+    query: String,
+    rows: Vec<RequestSummary>,
+    rows_rx: Option<Rx<SearchResponse>>,
+    error: Option<String>,
+    /// En el orden en que se eligieron.
+    picked: Vec<RequestSummary>,
+}
+
+impl Picker {
+    const LIMIT: i64 = 200;
+
+    fn search(&mut self, ctx: &AppCtx) {
+        let ast = match crate::httpql::parse(&self.query) {
+            Ok(ast) => ast,
+            Err(e) => return self.error = Some(format!("HTTPQL: {e}")),
+        };
+        let body = json!({
+            "query": self.query.trim(), "ast": ast, "page": 1, "page_size": Self::LIMIT,
+            "saved_only": false, "in_scope_only": false,
+        });
+        let (tx, rx) = channel();
+        self.rows_rx = Some(rx);
+        fetch(&ctx.cmd, tx, move |api| {
+            Box::pin(async move { api.post("/api/requests/search", &body).await })
+        });
+    }
+
+    fn drain(&mut self) {
+        match take(&mut self.rows_rx) {
+            Some(Ok(SearchResponse { error: Some(e), .. }) | Err(e)) => {
+                self.error = Some(e);
+            }
+            Some(Ok(found)) => {
+                self.error = None;
+                self.rows = found.requests;
+            }
+            None => {}
+        }
+    }
+
+    fn toggle(&mut self, row: RequestSummary) {
+        match self.picked.iter().position(|p| p.id == row.id) {
+            Some(i) => drop(self.picked.remove(i)),
+            None => self.picked.push(row),
+        }
+    }
+
+    fn show(&mut self, egui_ctx: &egui::Context, ctx: &AppCtx) -> Option<bool> {
+        self.drain();
+        let mut answer = None;
+        let modal = egui::Modal::new(egui::Id::new("finding_pick")).show(egui_ctx, |ui| {
+            ui.set_width((egui_ctx.content_rect().width() - 80.0).clamp(300.0, 860.0));
+            ui.heading("Encadenar requests");
+            ui.weak("Haz clic en cada request en el orden en que ocurre el ataque.");
+            ui.horizontal(|ui| {
+                let edit = egui::TextEdit::singleline(&mut self.query)
+                    .hint_text("Texto, regex o HTTPQL; Enter para buscar")
+                    .desired_width(ui.available_width() - 80.0);
+                let edit = ui.add(edit);
+                let enter = edit.lost_focus()
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui.button("Buscar").clicked() || enter {
+                    self.search(ctx);
+                }
+            });
+            if let Some(e) = &self.error {
+                ui.colored_label(crate::theme::current().red, e);
+            }
+            self.rows_ui(ui);
+            ui.separator();
+            ui.strong(format!("Pasos: {}", self.picked.len()));
+            let steps: Vec<Step> =
+                self.picked.iter().map(|r| Step::of(&history_evidence(r))).collect();
+            // Altura fija: si la ventana creciera, las filas se moverían bajo el cursor.
+            let size = egui::vec2(ui.available_width(), 130.0);
+            ui.allocate_ui(size, |ui| {
+                ui.set_min_height(size.y);
+                if let Some(op) = steps_ui(ui, "pick_steps", &steps, None, true, size.y) {
+                    op.apply(&mut self.picked);
+                }
+            });
+            ui.horizontal(|ui| {
+                let ready = !self.picked.is_empty();
+                if ui.add_enabled(ready, egui::Button::new("Añadir al hallazgo")).clicked()
+                {
+                    answer = Some(true);
+                }
+                if ui.button("Cancelar").clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        answer.or_else(|| modal.should_close().then_some(false))
+    }
+
+    fn rows_ui(&mut self, ui: &mut egui::Ui) {
+        let mut clicked = None;
+        let height = ui.spacing().interact_size.y;
+        let area = egui::ScrollArea::vertical().id_salt("pick_rows").max_height(260.0);
+        area.auto_shrink([false, false]).show_rows(ui, height, self.rows.len(), |ui, range| {
+            for r in &self.rows[range] {
+                ui.push_id(r.id, |ui| {
+                    ui.horizontal(|ui| {
+                        let at = self.picked.iter().position(|p| p.id == r.id);
+                        let mut on = at.is_some();
+                        if ui.checkbox(&mut on, "").clicked() {
+                            clicked = Some(r.clone());
+                        }
+                        ui.weak(r.id.to_string());
+                        method_label(ui, &r.method);
+                        status_badge(ui, r.response_status);
+                        let row = egui::Button::selectable(at.is_some(), &r.url);
+                        if ui.add(row.truncate()).clicked() {
+                            clicked = Some(r.clone());
+                        }
+                    });
+                });
+            }
+            if self.rows.is_empty() {
+                let waiting = self.rows_rx.is_some();
+                ui.weak(if waiting { "Buscando…" } else { "Ningún request coincide" });
+            }
+        });
+        if self.rows.len() as i64 == Self::LIMIT {
+            let shown = Self::LIMIT;
+            ui.weak(format!("Solo los {shown} más recientes: filtra para ver otros."));
+        }
+        if let Some(row) = clicked {
+            self.toggle(row);
+        }
+    }
+}
+
+/// Evidencia que copia un request del historial. El backend solo usa el id y la
+/// nota; el resto es para mostrarla antes de guardar.
+pub fn history_evidence(r: &RequestSummary) -> Value {
+    json!({
+        "request_id": r.id, "note": r.notes, "method": r.method, "url": r.url,
+        "response_status": r.response_status,
+    })
+}
+
 enum Op {
     /// Crear, o añadir evidencia: al terminar se abre ese hallazgo.
     Open(Option<i64>),
@@ -151,6 +384,7 @@ enum Op {
 enum Dialog {
     None,
     Draft(Draft),
+    Pick(Picker),
     Delete(i64, String),
 }
 
@@ -180,7 +414,7 @@ impl FindingsTab {
     pub fn new() -> Self {
         Self {
             loaded: None,
-            layout: (0.36, 0.5, 0.5),
+            layout: (0.36, 0.42, 0.5),
             rows: Vec::new(),
             rows_rx: None,
             table: ListTable::default(),
@@ -291,6 +525,10 @@ impl FindingsTab {
             Ok(value) => value,
             Err(e) => {
                 self.dirty |= matches!(op, Op::Save);
+                // El orden ya se cambió en pantalla: volver al guardado.
+                if let (Op::Evidence, Some(f)) = (&op, &self.current) {
+                    self.open(ctx, f.id);
+                }
                 return self.error(e);
             }
         };
@@ -482,9 +720,40 @@ impl FindingsTab {
 
     fn ui_evidence(&mut self, ui: &mut egui::Ui, ctx: &AppCtx, frac: &mut f32) {
         let Some(f) = &self.current else { return };
-        let (fid, total) = (f.id, f.evidence.len());
+        let fid = f.id;
+        let steps: Vec<Step> = f
+            .evidence
+            .iter()
+            .map(|e| Step {
+                method: e.method.clone(),
+                url: e.url.clone(),
+                status: e.response_status,
+                note: e.note.clone(),
+            })
+            .collect();
+        let mut op = None;
+        ui.horizontal(|ui| {
+            ui.strong(format!("Evidencia ({})", steps.len()));
+            let hint = "Encadenar varios requests del historial, en orden";
+            if ui.button("Añadir requests…").on_hover_text(hint).clicked() {
+                let mut picker = Picker {
+                    finding: fid,
+                    query: String::new(),
+                    rows: Vec::new(),
+                    rows_rx: None,
+                    error: None,
+                    picked: Vec::new(),
+                };
+                picker.search(ctx);
+                self.dialog = Dialog::Pick(picker);
+            }
+        });
+        // Un cambio cada vez: dos órdenes a la vez podrían llegar cruzados.
+        ui.add_enabled_ui(self.ops.is_empty(), |ui| {
+            op = steps_ui(ui, "f_steps", &steps, Some(self.evidence), false, 100.0);
+        });
         let Some(e) = f.evidence.get(self.evidence).cloned() else {
-            ui.weak("Sin evidencia: añádela desde el historial con clic derecho.");
+            ui.weak("Sin evidencia: añade los requests que lo demuestran.");
             return;
         };
         if self.texts.as_ref().is_none_or(|(id, ..)| *id != e.id) {
@@ -493,16 +762,8 @@ impl FindingsTab {
             self.texts = Some((e.id, request, response));
         }
         let path = format!("/api/findings/{fid}/evidence/{}", e.id);
-        let mut go = None;
         ui.horizontal(|ui| {
-            ui.strong(format!("Evidencia {}/{total}", self.evidence + 1));
-            if ui.add_enabled(self.evidence > 0, egui::Button::new("◀")).clicked() {
-                go = Some(self.evidence - 1);
-            }
-            let more = self.evidence + 1 < total;
-            if ui.add_enabled(more, egui::Button::new("▶")).clicked() {
-                go = Some(self.evidence + 1);
-            }
+            ui.strong(format!("Paso {}", self.evidence + 1));
             if ui.button("Al Repeater").clicked() {
                 ctx.send_action(TabAction::SendToRepeater {
                     method: e.method.clone(),
@@ -518,7 +779,7 @@ impl FindingsTab {
                 });
             }
             let note = egui::TextEdit::singleline(&mut self.note)
-                .hint_text("Qué demuestra esta evidencia")
+                .hint_text("Qué demuestra este paso")
                 .desired_width(f32::INFINITY);
             if ui.add(note).lost_focus() && self.note != e.note {
                 let body = json!({ "note": self.note });
@@ -535,15 +796,34 @@ impl FindingsTab {
                 right.push_id("response", |ui| resp.show_message(ui, response));
             });
         }
-        if let Some(index) = go {
-            self.evidence = index;
+        match op {
+            Some(StepOp::Select(index)) => self.evidence = index,
+            Some(StepOp::Swap(a, b)) => self.swap_steps(ctx, a, b),
+            Some(StepOp::Remove(_)) | None => {}
         }
+    }
+
+    /// Intercambia dos pasos; el que se estaba viendo sigue a la vista.
+    fn swap_steps(&mut self, ctx: &AppCtx, a: usize, b: usize) {
+        let Some(f) = &mut self.current else { return };
+        f.evidence.swap(a, b);
+        if self.evidence == a {
+            self.evidence = b;
+        } else if self.evidence == b {
+            self.evidence = a;
+        }
+        let ids: Vec<i64> = f.evidence.iter().map(|e| e.id).collect();
+        let path = format!("/api/findings/{}/evidence/order", f.id);
+        self.change(ctx, Op::Evidence, move |api| {
+            Box::pin(async move { api.put(&path, &json!({ "ids": ids })).await })
+        });
     }
 
     fn dialogs(&mut self, egui_ctx: &egui::Context, ctx: &AppCtx) {
         let answer = match &mut self.dialog {
             Dialog::None => return,
             Dialog::Draft(draft) => draft_dialog(egui_ctx, draft, &self.rows),
+            Dialog::Pick(picker) => picker.show(egui_ctx, ctx),
             Dialog::Delete(_, title) => confirm(
                 egui_ctx,
                 "Eliminar hallazgo",
@@ -562,38 +842,47 @@ impl FindingsTab {
                 Box::pin(async move { api.delete(&format!("/api/findings/{id}")).await })
             }),
             Dialog::Draft(draft) => self.accept(ctx, draft),
+            Dialog::Pick(picker) => {
+                let evidence = picker.picked.iter().map(history_evidence).collect();
+                self.add_steps(ctx, picker.finding, evidence);
+            }
         }
     }
 
-    fn accept(&mut self, ctx: &AppCtx, draft: Draft) {
+    fn add_steps(&mut self, ctx: &AppCtx, id: i64, evidence: Vec<Value>) {
         if self.dirty {
             self.save(ctx);
         }
-        let Some(id) = draft.into else {
+        self.change(ctx, Op::Open(Some(id)), move |api| {
+            Box::pin(async move {
+                let path = format!("/api/findings/{id}/evidence");
+                api.post(&path, &json!({ "evidence": evidence })).await
+            })
+        });
+    }
+
+    fn accept(&mut self, ctx: &AppCtx, draft: Draft) {
+        if let Some(id) = draft.into {
+            self.add_steps(ctx, id, draft.evidence);
+        } else {
+            if self.dirty {
+                self.save(ctx);
+            }
             let body = json!({
                 "title": draft.title, "severity": draft.severity,
                 "target": draft.target, "evidence": draft.evidence,
             });
-            return self.change(ctx, Op::Open(None), move |api| {
+            self.change(ctx, Op::Open(None), move |api| {
                 Box::pin(async move { api.post("/api/findings", &body).await })
             });
-        };
-        self.change(ctx, Op::Open(Some(id)), move |api| {
-            Box::pin(async move {
-                for item in &draft.evidence {
-                    let path = format!("/api/findings/{id}/evidence");
-                    api.post::<Value>(&path, item).await?;
-                }
-                Ok(Value::Null)
-            })
-        });
+        }
     }
 }
 
 fn draft_dialog(ctx: &egui::Context, draft: &mut Draft, rows: &[Row]) -> Option<bool> {
     let mut answer = None;
     let modal = egui::Modal::new(egui::Id::new("finding_draft")).show(ctx, |ui| {
-        ui.set_width(460.0);
+        ui.set_width(if draft.evidence.len() > 1 { 700.0 } else { 460.0 });
         ui.heading("Hallazgo");
         if !draft.evidence.is_empty() && !rows.is_empty() {
             let current = rows.iter().find(|r| Some(r.id) == draft.into);
@@ -621,6 +910,13 @@ fn draft_dialog(ctx: &egui::Context, draft: &mut Draft, rows: &[Row]) -> Option<
                 ui.label("Severidad");
                 combo(ui, "f_new_sev", &SEVERITIES, &mut draft.severity);
             });
+        }
+        if draft.evidence.len() > 1 {
+            ui.label("Pasos, en orden");
+            let steps: Vec<Step> = draft.evidence.iter().map(Step::of).collect();
+            if let Some(op) = steps_ui(ui, "draft_steps", &steps, None, true, 200.0) {
+                op.apply(&mut draft.evidence);
+            }
         }
         let ready = draft.into.is_some() || !draft.title.trim().is_empty();
         let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -678,7 +974,7 @@ impl Tab for FindingsTab {
                 right.weak("Selecciona un hallazgo");
                 return;
             }
-            split(right, "f_ed", Axis::Vertical, &mut editor, 0.5, 120.0, |top, bottom| {
+            split(right, "f_ed", Axis::Vertical, &mut editor, 0.42, 120.0, |top, bottom| {
                 self.ui_editor(top, ctx);
                 self.ui_evidence(bottom, ctx, &mut messages);
             });
@@ -741,6 +1037,45 @@ mod tests {
     }
 
     #[test]
+    fn swapping_steps_keeps_the_visible_one() {
+        let mut tab = FindingsTab::new();
+        receive(&mut tab, finding(1, 3));
+        tab.evidence = 1;
+        render(|_, ctx| {
+            if tab.ops.is_empty() {
+                tab.swap_steps(ctx, 1, 2);
+            }
+        });
+        let ids: Vec<_> =
+            tab.current.as_ref().unwrap().evidence.iter().map(|e| e.id).collect();
+        assert_eq!((ids, tab.evidence), (vec![0, 2, 1], 2));
+    }
+
+    #[test]
+    fn picker_keeps_the_order_of_the_clicks() {
+        let row = |id| RequestSummary { id, ..Default::default() };
+        let mut picker = Picker {
+            finding: 1,
+            query: String::new(),
+            rows: vec![row(5), row(4), row(3)],
+            rows_rx: None,
+            error: None,
+            picked: Vec::new(),
+        };
+        for id in [3, 5, 4, 5] {
+            picker.toggle(row(id));
+        }
+        let ids = |p: &Picker| p.picked.iter().map(|r| r.id).collect::<Vec<_>>();
+        assert_eq!(ids(&picker), [3, 4]);
+        StepOp::Swap(0, 1).apply(&mut picker.picked);
+        assert_eq!(ids(&picker), [4, 3]);
+        let mut tab = FindingsTab::new();
+        receive(&mut tab, finding(1, 0));
+        tab.dialog = Dialog::Pick(picker);
+        render(|ui, ctx| tab.ui(ui, ctx));
+    }
+
+    #[test]
     fn renders_every_state() {
         let mut tab = FindingsTab::new();
         render(|ui, ctx| tab.ui(ui, ctx));
@@ -752,7 +1087,7 @@ mod tests {
         tab.on_action(&TabAction::AddFinding {
             title: String::new(),
             target: String::new(),
-            evidence: vec![json!({"request_id": 1})],
+            evidence: vec![json!({"request_id": 1}), json!({"method": "GET", "url": "u"})],
         });
         render(|ui, ctx| tab.ui(ui, ctx));
         tab.dialog = Dialog::Delete(1, "x".into());
