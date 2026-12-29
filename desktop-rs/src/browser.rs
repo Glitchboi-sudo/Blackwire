@@ -122,6 +122,8 @@ pub fn launch_chromium(host: &str, port: &str) -> (bool, String) {
         format!("--user-data-dir={}", profile.display()),
         "--no-first-run".into(),
         "--no-default-browser-check".into(),
+        // Sin la barra de «marca de línea de comandos no admitida» por las del CA.
+        "--test-type".into(),
     ];
     let mut trust = "sin pin de CA (se ignoran TODOS los errores de cert)";
     // El CA de este equipo no es el de un backend remoto.
