@@ -15,14 +15,14 @@ from urllib.parse import quote
 
 import httpx
 
-from services import capture, relogin, session_vars, state
+from services import addon_send, capture, relogin, session_vars, state
 from services.rawhttp import RawExchange, exchange
 from utils.headers import to_pairs
 from utils.scope import match_scope
 
 logger = logging.getLogger('blackwire')
 
-SOURCES = {"repeater", "intruder", "collection", "macro", "mcp", "authz"}
+SOURCES = {"repeater", "intruder", "collection", "macro", "mcp", "authz", "addon"}
 
 # Lo que httpx dejaría sin codificar en una ruta, más `%`: ya viene codificado.
 _SAFE = "%/?#[]@!$&'()*+,;=:~-._|^\\"
@@ -70,8 +70,13 @@ async def send(method: str, url: str, headers: Any = None, body: Optional[str] =
     async def attempt() -> Sent:
         values = await session_vars.values(project)
         m, u, h, b = (session_vars.substitute(v, values) for v in template)
-        return await _send(project, m, u, _resized(h, body, b), b, follow, source,
-                           record, cookies)
+        h = _resized(h, body, b)
+        changed = await addon_send.apply(
+            {"method": m, "url": u, "headers": h, "body": b, "source": source})
+        if changed:
+            h = _resized(changed["headers"], b, changed["body"])
+            m, u, b = changed["method"], changed["url"], changed["body"]
+        return await _send(project, m, u, h, b, follow, source, record, cookies)
 
     return await relogin.renewing(project, source, template, attempt)
 
@@ -127,6 +132,9 @@ async def send_raw(url: str, raw: str, source: str = "repeater",
         text = session_vars.substitute(raw, values)
         if text != raw:
             text = _resized_raw(raw, text)
+        changed = await addon_send.apply({"raw": text, "url": url, "source": source})
+        if changed:
+            text = _resized_raw(text, changed["raw"])
         try:
             result = await exchange(url, text.encode("utf-8", "surrogateescape"))
         except Exception as e:

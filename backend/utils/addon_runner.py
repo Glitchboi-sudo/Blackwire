@@ -1,8 +1,9 @@
-"""Ejecuta un addon sobre un request guardado, en un proceso aparte.
+"""Ejecuta un addon sobre requests guardados, en un proceso aparte.
 
 Lo lanza `services/addon_runs.py`: así un addon que se cuelga o falla no afecta al
-backend, y siempre se prueba el código que hay en disco. Lee un trabajo JSON de la
-entrada estándar y escribe el resultado JSON en la salida.
+backend, y siempre se ejecuta el código que hay en disco. Habla con él por líneas JSON:
+recibe el trabajo y las respuestas por la entrada, y envía por la salida el registro, el
+progreso, lo que pide y el resultado.
 """
 
 import asyncio
@@ -10,6 +11,7 @@ import json
 import logging
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -22,7 +24,92 @@ from utils import addons  # noqa: E402
 from utils.addon_host import own_traceback  # noqa: E402
 from utils.headers import to_dict, to_pairs  # noqa: E402
 
-MAX_LINES = 500
+_out = None
+_out_lock = threading.Lock()
+
+
+def emit(kind: str, **data) -> None:
+    with _out_lock:
+        _out.write(json.dumps({"t": kind, **data}) + "\n")
+        _out.flush()
+
+
+class BlackwireError(Exception):
+    """Blackwire no hizo lo que se le pidió."""
+
+
+class Bridge:
+    """`bw`: lo que un addon puede pedir a Blackwire desde `on_action`."""
+
+    def __init__(self, job: dict):
+        self.item = job.get("item")      # fila elegida, si la acción lleva `each`
+        self.output = job.get("output")  # salida del programa, tras un `run`
+        self._waiting: dict = {}
+        self._next = 0
+
+    async def _call(self, op: str, **args):
+        self._next += 1
+        call = self._next
+        self._waiting[call] = asyncio.get_running_loop().create_future()
+        emit("call", id=call, op=op, args=args)
+        return await self._waiting[call]
+
+    def _answer(self, reply: dict) -> None:
+        waiting = self._waiting.pop(reply["id"], None)
+        if not waiting or waiting.done():
+            return
+        if "error" in reply:
+            waiting.set_exception(BlackwireError(reply["error"]))
+        else:
+            waiting.set_result(reply["value"])
+
+    @staticmethod
+    def log(*parts) -> None:
+        emit("log", level="INFO", text=" ".join(map(str, parts)))
+
+    @staticmethod
+    def progress(done: int = 0, total: int = 0, text: str = "") -> None:
+        """`total` 0 = no se sabe cuánto falta."""
+        emit("progress", done=done, total=total, text=text)
+
+    async def send(self, request: dict, follow: bool = False, record: bool = True) -> dict:
+        """Envía como las demás herramientas. Solo dentro del scope."""
+        return await self._call("send", request=request, follow=follow, record=record)
+
+    async def allowed(self, url: str) -> bool:
+        """Si se le puede enviar algo a `url`: obligatorio antes de usar sockets propios."""
+        return await self._call("allowed", url=url)
+
+    async def save(self, exchange: dict):
+        """Guarda en el historial un intercambio enviado por otros medios."""
+        return await self._call("save", exchange=exchange)
+
+    async def history(self, after: int = 0, search: str = "", in_scope: bool = True):
+        """Recorre los requests con id mayor que `after`, del más antiguo al más nuevo."""
+        while True:
+            rows = await self._call("history", after=after, search=search,
+                                    in_scope=in_scope)
+            for row in rows:
+                yield row
+            if not rows:
+                return
+            after = rows[-1]["id"]
+
+    async def last_id(self) -> int:
+        return await self._call("last_id")
+
+    async def issue(self, title: str, severity: str = "info", detail: str = "",
+                    url: str = "", request_id=None, key=None):
+        """Avisa en la página Issues. La misma `key` no se repite."""
+        return await self._call("issue", title=title, severity=severity, detail=detail,
+                                url=url, request_id=request_id, key=key)
+
+    async def get(self, name: str, default=None):
+        """Valor guardado por este addon en el proyecto."""
+        return await self._call("get", name=name, default=default)
+
+    async def set(self, name: str, value) -> None:
+        await self._call("set", name=name, value=value)
 
 
 def _headers(value) -> http.Headers:
@@ -81,7 +168,8 @@ async def _test(ext, job: dict, out: dict) -> None:
 
 
 def _result(value) -> dict:
-    """Lo que devuelve `on_action`: texto, o `{"text"}` / `{"request"}` con `title`."""
+    """Lo que devuelve `on_action`: texto, o un diccionario con `title` y uno de `text`,
+    `request` (se abre en el Repeater) o `run` (un programa del equipo)."""
     if value is None:
         return {"text": ""}
     if not isinstance(value, dict):
@@ -93,28 +181,44 @@ def _result(value) -> dict:
                           "url": str(request["url"]),
                           "headers": to_dict(request.get("headers")),
                           "body": str(request.get("body") or "")}
+    elif value.get("run"):
+        run = value["run"]
+        out["run"] = {"command": [str(a) for a in run["command"]],
+                      "files": {str(k): str(v) for k, v in (run.get("files") or {}).items()},
+                      "then": str(run.get("then") or "")}
     else:
         out["text"] = str(value.get("text") or "")
+        out["file"] = str(value.get("file") or "")  # nombre que se propone al guardar
     return out
 
 
+async def _read_replies(bridge: Bridge) -> None:
+    """Respuestas de Blackwire. Si se cierra la entrada, el backend ya no está."""
+    loop = asyncio.get_running_loop()
+
+    def read() -> None:
+        for line in sys.stdin:
+            loop.call_soon_threadsafe(bridge._answer, json.loads(line))
+        os._exit(1)
+
+    threading.Thread(target=read, daemon=True).start()
+
+
 async def run(job: dict) -> dict:
-    out: dict = {"logs": [], "timings": {}, "error": None,
-                 "request_id": job["request"]["id"]}
-
-    def line(_addon, level, text):
-        if len(out["logs"]) < MAX_LINES:
-            out["logs"].append({"level": level, "text": text})
-
-    logging.getLogger().addHandler(addons.LogHandler(line))
+    out: dict = {"timings": {}, "error": None}
+    logging.getLogger().addHandler(addons.LogHandler(
+        lambda _addon, level, text: emit("log", level=level, text=text)))
     folder = Path(job["folder"]) if job["folder"] else None
     source = addons.Source(job["id"], Path(job["main"]), folder)
+    bridge = Bridge(job)
+    await _read_replies(bridge)
     try:
-        module = addons.load(source, lambda text: line(None, "INFO", text))
+        module = addons.load(source, bridge.log)
         if job["action"]:
-            request = job["request"]
-            value = await addons.call(module.on_action, job["action"], request, job["config"])
-            out["result"] = _result(value)
+            args = [job["action"], job["request"], job["config"]]
+            if addons.wants_bw(module.on_action, 3):
+                args.append(bridge)
+            out["result"] = _result(await addons.call(module.on_action, *args))
         else:
             meta = addons.metadata(source, module)
             for ext in addons.instances(source, module, meta):
@@ -125,9 +229,8 @@ async def run(job: dict) -> dict:
 
 
 if __name__ == "__main__":
-    # Lo que el addon escriba en la salida no debe mezclarse con el resultado.
-    result = os.fdopen(os.dup(1), "w", encoding="utf-8")
+    # Lo que el addon escriba en la salida no debe mezclarse con los mensajes.
+    _out = os.fdopen(os.dup(1), "w", encoding="utf-8")
     os.dup2(2, 1)
-    json.dump(asyncio.run(run(json.load(sys.stdin))), result)
-    result.flush()
+    emit("end", **asyncio.run(run(json.loads(sys.stdin.readline()))))
     os._exit(0)  # sin esperar a hilos que haya dejado el addon

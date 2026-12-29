@@ -89,6 +89,13 @@ async def init_db(name: str):
             url TEXT NOT NULL, headers TEXT NOT NULL DEFAULT '{}', body TEXT,
             response_status INTEGER, response_headers TEXT, response_body TEXT,
             created_at TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0)""")
+        # Avisos de los addons. `key` evita repetirlos: el mismo solo suma `count`.
+        await db.execute("""CREATE TABLE IF NOT EXISTS issues (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, addon TEXT NOT NULL, key TEXT NOT NULL,
+            title TEXT NOT NULL, severity TEXT NOT NULL DEFAULT 'info',
+            detail TEXT DEFAULT '', url TEXT DEFAULT '', request_id INTEGER,
+            count INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'new',
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (addon, key))""")
         await db.execute("""CREATE TABLE IF NOT EXISTS filter_presets (
             id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
             query TEXT NOT NULL, ast_json TEXT NOT NULL, created_at TEXT NOT NULL)""")

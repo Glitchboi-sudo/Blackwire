@@ -17,7 +17,7 @@ from mitmproxy.test import tflow
 import config
 import mitm_addon
 from routes import extensions as extensions_route
-from services import addon_runs, catalog
+from services import addon_runs, addon_send, catalog
 from services import extensions as extensions_service
 from services import state
 from utils import addon_host, addons
@@ -33,12 +33,13 @@ class AddonCase(ApiCase):
         await super().asyncSetUp()
         self.dir = self.config_file.parent / "extensions"
         self.dir.mkdir()
-        for module in (extensions_service, extensions_route, catalog):
+        for module in (extensions_service, extensions_route, catalog, addon_send):
             patch = mock.patch.object(module, "EXTENSIONS_DIR", self.dir)
             patch.start()
             self.addCleanup(patch.stop)
         extensions_service._cache.clear()
         state.addon_activity.clear()
+        state.addon_jobs.clear()
         self.seen: list = []
         self.host = addon_host.AddonHost(self.dir, addon_host.Reporter(self.seen.append))
 
@@ -67,6 +68,14 @@ class AddonCase(ApiCase):
         res = await self.api.request(method, url, **kw)
         self.assertEqual(res.status_code, status, res.text)
         return res.json()
+
+
+    async def act(self, name: str, action: str, **data) -> dict:
+        """Launches an action and waits for its task."""
+        job = await self.call("POST", f"/api/addons/{name}/action",
+                              json={"action": action, **data})
+        await asyncio.wait_for(state.addon_jobs[job["id"]].finished.wait(), 20)
+        return await self.call("GET", f"/api/addon-jobs/{job['id']}")
 
 
 class RunningTests(AddonCase):
@@ -294,12 +303,12 @@ class RunTests(AddonCase):
                       '    return {"title": "X", "request": {**request, "body": "new"}}\n')
         meta = (await self.call("GET", "/api/extensions"))["extensions"][0]
         self.assertEqual([a["id"] for a in meta["actions"]], ["t", "r"])
-        url, body = "/api/addons/a/action", {"request_id": self.rid}
-        out = await self.call("POST", url, json={"action": "t", **body})
-        self.assertEqual(out["result"], {"text": "POST 7"})
-        out = await self.call("POST", url, json={"action": "r", **body})
+        out = await self.act("a", "t", request_id=self.rid)
+        self.assertEqual((out["state"], out["result"]), ("done", {"text": "POST 7"}))
+        out = await self.act("a", "r", request_id=self.rid)
         self.assertEqual((out["result"]["title"], out["result"]["request"]["body"]), ("X", "new"))
-        await self.call("POST", url, 404, json={"action": "nope", **body})
+        await self.call("POST", "/api/addons/a/action", 404,
+                        json={"action": "nope", "request_id": self.rid})
 
     async def test_an_addon_that_hangs_or_dies_is_reported(self) -> None:
         self.add("hangs", "def on_request(flow, cfg):\n    while True: pass\n")
@@ -318,6 +327,137 @@ class RunTests(AddonCase):
         self.assertIn("ModuleNotFoundError", a["error"])
         self.assertEqual(a["version"], "2.0.0")
         self.assertTrue(b["error"])
+
+
+ACTION = 'ACTIONS = [{"id": "x", "label": "X", "scope": "%s", "long": %s}]\n'
+
+
+class TaskTests(AddonCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.rids = [(await self.capture(url=f"{self.target}/{n}", response_status=200))["id"]
+                     for n in ("a", "b", "c")]
+
+    async def test_history_storage_progress_and_issues(self) -> None:
+        self.add("a", ACTION % ("project", True) + """
+async def on_action(action, request, cfg, bw):
+    assert request is None
+    seen = [r["url"].split("/")[-1] async for r in bw.history(after=await bw.get("last", 0))]
+    await bw.set("last", await bw.last_id())
+    bw.progress(3, 3, "done")
+    bw.log("read", len(seen))
+    for _ in range(2):
+        await bw.issue("Bad cookie", "low", "d", "http://h/", 1, key="k")
+    return " ".join(seen)
+""")
+        out = await self.act("a", "x")
+        self.assertEqual(out["result"]["text"], "a b c", out)
+        self.assertEqual(out["progress"], {"done": 3, "total": 3, "text": "done"})
+        self.assertEqual([x["text"] for x in out["logs"]], ["read 3"])
+        self.assertEqual((await self.act("a", "x"))["result"]["text"], "")
+        issue, = await self.call("GET", "/api/issues")
+        self.assertEqual((issue["title"], issue["severity"], issue["count"], issue["status"]),
+                         ("Bad cookie", "low", 4, "new"))
+        await self.call("PUT", "/api/issues", json={"ids": [issue["id"]], "status": "dismissed"})
+        await self.act("a", "x")
+        issue, = await self.call("GET", "/api/issues")
+        self.assertEqual(issue["status"], "dismissed", "it does not come back")
+        await self.call("PUT", "/api/issues", 400, json={"ids": [1], "status": "zzz"})
+        data = await self.call("GET", "/api/projects/a/export")
+        self.assertEqual(data["data"]["issues"][0]["key"], "k")
+        await self.call("POST", "/api/issues/delete")
+        self.assertEqual(await self.call("GET", "/api/issues"), [])
+
+    async def test_it_only_sends_inside_the_scope(self) -> None:
+        self.add("a", ACTION % ("requests", False) + """
+async def on_action(action, requests, cfg, bw):
+    out = [(await bw.send({"url": requests[0]["url"]}))["status"], len(requests)]
+    try:
+        await bw.send({"url": "http://other.test/"})
+    except Exception as e:
+        out.append(str(e))
+    return repr((out, await bw.allowed("http://other.test/"), await bw.allowed(requests[0]["url"])))
+""")
+        text = (await self.act("a", "x", request_ids=self.rids[:2]))["result"]["text"]
+        self.assertEqual(text, "([200, 2, 'out of scope: http://other.test/'], False, True)")
+        rows = (await self.search())["requests"]
+        self.assertEqual(rows[0]["source"], "addon")
+        await self.call("POST", "/api/scope/rules", json={
+            "pattern": "nothing", "rule_type": "include", "enabled": True})
+        out = await self.act("a", "x", request_ids=self.rids[:1])
+        self.assertIn("out of scope", out["error"])
+
+    async def test_a_long_task_can_be_stopped_and_runs_once(self) -> None:
+        self.add("a", ACTION % ("project", True)
+                 + "import asyncio\nasync def on_action(a, r, c, bw):\n    bw.log('on')\n"
+                   "    await asyncio.sleep(60)\n")
+        job = await self.call("POST", "/api/addons/a/action", json={"action": "x"})
+        await self.call("POST", "/api/addons/a/action", 409, json={"action": "x"})
+        running = await self.call("GET", "/api/addon-jobs")
+        self.assertEqual([j["id"] for j in running], [job["id"]])
+        for _ in range(100):
+            if state.addon_jobs[job["id"]].logs:
+                break
+            await asyncio.sleep(0.05)
+        out = await self.call("DELETE", f"/api/addon-jobs/{job['id']}")
+        self.assertEqual(out["state"], "cancelled")
+        self.assertIsNotNone(state.addon_jobs[job["id"]].process)
+        await state.addon_jobs[job["id"]].process.wait()
+
+    async def test_findings_items_and_programs(self) -> None:
+        self.add("a", ACTION % ("finding", False) + """
+def on_action(action, finding, cfg, bw):
+    if bw.output is not None:
+        return bw.output.upper()
+    return {"run": {"command": ["tool", "{dir}/r.txt", bw.item["n"]], "then": "x",
+                    "files": {"r.txt": finding["title"] + finding["evidence"][0]["url"]}}}
+""")
+        fid = (await self.call("POST", "/api/findings", json={
+            "title": "T", "severity": "low", "evidence": [{"request_id": self.rids[0]}]}))["id"]
+        run = (await self.act("a", "x", finding_id=fid, item={"n": 5}))["result"]["run"]
+        self.assertEqual(run["command"], ["tool", "{dir}/r.txt", "5"])
+        self.assertEqual((run["files"]["r.txt"], run["then"]), (f"T{self.target}/a", "x"))
+        out = await self.act("a", "x", finding_id=fid, output="done")
+        self.assertEqual(out["result"]["text"], "DONE")
+        await self.call("POST", "/api/addons/a/action", 404, json={"action": "x"})
+
+
+class SendTests(AddonCase):
+    async def enable(self, code: str) -> None:
+        self.add("s", code)
+        await self.call("PUT", "/api/extensions/s", json={"enabled": True})
+
+    async def test_it_changes_what_the_tools_send(self) -> None:
+        await self.enable("""
+def on_send(request, cfg):
+    if "raw" in request:
+        request["raw"] = request["raw"].replace("/x", "/raw").replace("TAG", "longer")
+        return
+    request["headers"]["X-Src"] = request["source"]
+    request["body"] = request["body"].replace("TAG", "longer")
+    return {**request, "url": request["url"] + "2"}
+""")
+        sent = await self.send("/x", method="POST", body="TAG", headers={"Content-Length": "3"})
+        self.assertEqual(sent["status_code"], 501)  # the test server has no POST
+        detail = await self.call("GET", f"/api/requests/{sent['request_id']}/detail")
+        self.assertEqual((detail["body"], detail["url"]), ("longer", f"{self.target}/x2"))
+        headers = {k.lower(): v for k, v in detail["headers"].items()}
+        self.assertEqual((headers["content-length"], headers["x-src"]), ("6", "repeater"))
+        sent = await self.send("/x", raw="GET /x HTTP/1.1\r\nHost: h\r\nX: TAG\r\n\r\n")
+        self.assertIn("/raw", sent["body"])
+
+    async def test_nothing_leaves_if_it_fails(self) -> None:
+        await self.enable("def on_send(request, cfg):\n    raise ValueError('missing key')\n")
+        out = await self.send("/x")
+        self.assertIn("missing key", out["error"])
+        self.assertEqual((await self.search())["requests"], [])
+
+    async def test_it_can_remember_things(self) -> None:
+        await self.enable("async def on_send(request, cfg, bw):\n"
+                          "    n = await bw.get('n', 0) + 1\n    await bw.set('n', n)\n"
+                          "    request['headers']['N'] = str(n)\n")
+        for expected in ("1", "2"):
+            self.assertEqual(json.loads((await self.send("/x"))["body"])["headers"]["N"], expected)
 
 
 class ExampleTests(AddonCase):

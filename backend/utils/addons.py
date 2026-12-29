@@ -6,7 +6,11 @@ Un addon es una carpeta con `addon.json` y `main.py`:
     ACTIONS = [{"id", "label"}]          # menú del historial (opcional)
     def on_request(flow, cfg): ...       # todos los hooks son opcionales, y pueden
     def on_response(flow, cfg): ...      # ser `async def`
+    def on_send(request, cfg): ...       # lo que envían Repeater, Intruder…
     def on_action(action, request, cfg): ...
+
+`on_send` y `on_action` pueden pedir un argumento más, `bw`, para hablar con Blackwire
+(ver utils/addon_runner.py y services/addon_send.py).
 
 Un `.py` suelto con `EXTENSION_META` y `register()` también vale.
 """
@@ -21,7 +25,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
-HOOKS = ("on_load", "on_request", "on_response", "on_websocket_message")
+HOOKS = ("on_load", "on_request", "on_response", "on_websocket_message", "on_send")
 ADDON_ID = re.compile(r"[a-z][a-z0-9_]{1,63}")
 MANIFEST = "addon.json"
 MAIN = "main.py"
@@ -148,6 +152,9 @@ def metadata(source: Source, module: Any = None) -> dict:
         meta["actions"] = actions
     if not callable(getattr(module, "on_action", None)):
         meta["actions"] = []
+    # Un campo que falte no debe romper el menú de la app.
+    meta["actions"] = [{"scope": "request", "long": False, **a} for a in meta["actions"]
+                       if isinstance(a, dict) and a.get("id") and a.get("label")]
     return meta
 
 
@@ -164,6 +171,8 @@ class _Functions:
     def _adapt(hook: str, fn):
         if hook == "on_load":
             return lambda cfg, _full: fn(cfg)
+        if hook == "on_send":
+            return fn
         return lambda flow, cfg, _full: fn(flow, cfg)
 
 
@@ -191,6 +200,14 @@ def instances(source: Source, module, meta: dict) -> list:
         ext._blackwire_meta = meta
         out.append(ext)
     return out
+
+
+def wants_bw(fn, others: int) -> bool:
+    """Si la función acepta `bw` después de sus `others` argumentos."""
+    try:
+        return len(inspect.signature(fn).parameters) > others
+    except (TypeError, ValueError):
+        return False
 
 
 async def call(fn, *args):

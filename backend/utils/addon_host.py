@@ -62,8 +62,9 @@ class Reporter:
 
 
 class AddonHost:
-    def __init__(self, folder: Path, reporter: Reporter):
+    def __init__(self, folder: Path, reporter: Reporter, on_load: bool = True):
         self.folder = folder
+        self.on_load = on_load
         self.reporter = reporter
         self._loaded: Dict[str, tuple] = {}  # id -> (firma, objetos)
         self._checked = 0.0
@@ -75,6 +76,14 @@ class AddonHost:
     @property
     def names(self) -> set:
         return {ext.name for _, group in self._loaded.values() for ext in group}
+
+    def enabled(self, hook: str, full: dict):
+        """(objeto, configuración) de los activos que tienen ese hook."""
+        for _, group in list(self._loaded.values()):
+            for ext in group:
+                config = self._config(ext, full)
+                if config["enabled"] and getattr(ext, hook, None):
+                    yield ext, config
 
     async def refresh(self, full: dict, force: bool = False) -> None:
         """Carga lo nuevo, recarga lo que cambió en disco y olvida lo borrado."""
@@ -102,7 +111,7 @@ class AddonHost:
             except Exception:
                 self._failed(source.id, "load")
                 continue
-            for ext in group:
+            for ext in group if self.on_load else ():
                 await self._run(ext, "on_load", full, self._config(ext, full), full)
 
     @staticmethod
@@ -111,11 +120,8 @@ class AddonHost:
         return effective_config(ext._blackwire_meta, stored)
 
     async def apply(self, hook: str, flow, full: dict) -> None:
-        for _, group in list(self._loaded.values()):
-            for ext in group:
-                config = self._config(ext, full)
-                if config["enabled"]:
-                    await self._run(ext, hook, full, flow, config, full)
+        for ext, config in self.enabled(hook, full):
+            await self._run(ext, hook, full, flow, config, full)
 
     async def _run(self, ext, hook: str, full: dict, *args) -> None:
         fn = getattr(ext, hook, None)

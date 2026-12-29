@@ -60,11 +60,15 @@ _FINDING = ("title", "severity", "status", "target", "cvss", "cwe", "description
             "steps", "impact", "remediation", "created_at", "updated_at")
 _EVIDENCE = ("note", "method", "url", "headers", "body", "response_status",
              "response_headers", "response_body", "created_at", "position")
+# Sin `request_id`: el historial cambia de ids al importar.
+_ISSUE = ("addon", "key", "title", "severity", "detail", "url", "count", "status",
+          "created_at", "updated_at")
 _EXPORT_COLUMNS = {
     "auth_identities": ("name", "headers", "created_at"),
     "project_settings": ("key", "value"),
     "findings": ("id", *_FINDING),
     "finding_evidence": ("finding_id", *_EVIDENCE),
+    "issues": _ISSUE,
 }
 
 
@@ -83,6 +87,8 @@ async def _import_columns(db, data: dict) -> None:
         # El login automático apunta a una macro por id, que aquí es otra.
         if row.get("key") != relogin.KEY:
             await insert("project_settings", ("key", "value"), row, "INSERT OR REPLACE")
+    for row in data.get("issues", []):
+        await insert("issues", _ISSUE, row, "INSERT OR IGNORE")
     ids = {}
     for row in data.get("findings", []):
         ids[row.get("id")] = await insert("findings", _FINDING, row)

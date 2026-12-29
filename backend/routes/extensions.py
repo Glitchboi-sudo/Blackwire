@@ -94,12 +94,28 @@ async def test_addon(name: str, data: dict = Body(...)):
 
 @router.post("/api/addons/{name}/action")
 async def run_action(name: str, data: dict = Body(...)):
-    """Ejecuta una acción del menú del historial sobre un request."""
+    """Lanza una acción sobre `request_id`, `request_ids`, `finding_id` o el proyecto.
+
+    Devuelve la tarea; su resultado se consulta en `/api/addon-jobs/{id}`."""
+    _project()
     source, meta = find(name)
-    action = str(data.get("action") or "")
-    if action not in {a.get("id") for a in meta["actions"]}:
-        raise HTTPException(status_code=404, detail="Action not found")
-    return await addon_runs.action(source, meta, action, data.get("request_id"))
+    return await addon_runs.start(source, meta, data)
+
+
+@router.get("/api/addon-jobs")
+async def list_jobs():
+    """Las que siguen en marcha, para recuperarlas al abrir la app."""
+    return [j.view() for j in state.addon_jobs.values() if j.state == "running"]
+
+
+@router.get("/api/addon-jobs/{job}")
+async def get_job(job: str):
+    return addon_runs.find(job).view()
+
+
+@router.delete("/api/addon-jobs/{job}")
+async def cancel_job(job: str):
+    return await addon_runs.cancel(job)
 
 
 @router.post("/api/internal/addons")

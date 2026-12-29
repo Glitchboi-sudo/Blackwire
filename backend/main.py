@@ -16,7 +16,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from starlette.middleware.gzip import GZipMiddleware
 
 from config import PROJECTS_DIR, get_project_db
-from services import state, watchdog
+from services import addon_runs, state, watchdog
 from services.guard import ApiGuard
 from db import get_db, get_db_with_regex, init_db, load_project_settings
 from services.proxy_control import stop_proxy
@@ -42,6 +42,7 @@ from routes.search import (router as search_router, init_search_routes,
 from routes.projects import router as projects_router
 from routes.export_import import router as export_import_router
 from routes.extensions import router as extensions_router
+from routes.issues import router as issues_router
 from routes.webhook import router as webhook_router
 from routes.scope import router as scope_router
 from routes.intercept import router as intercept_router
@@ -74,6 +75,7 @@ async def lifespan(app: FastAPI):
         await init_db(project)
         await load_project_settings(project)
     yield
+    addon_runs.stop_all()
     await stop_proxy()
 
 
@@ -103,7 +105,7 @@ for _router in (console_router, requests_v2_router, bypass_router,
                 collections_router, git_router, intruder_router, session_router,
                 search_router, projects_router, export_import_router, extensions_router,
                 webhook_router, scope_router, intercept_router, proxy_router, internal_router,
-                mcp_router, findings_router):
+                mcp_router, findings_router, issues_router):
     app.include_router(_router)
 
 # Sin CORS: ningún navegador consume esta API. Va el último para ser el primero en

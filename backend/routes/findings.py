@@ -125,8 +125,12 @@ async def export_findings(format: str = "md", redact: bool = True):
 
 @router.get("/api/findings/{fid}")
 async def get_finding(fid: int):
+    return await load_finding(fid)
+
+
+async def load_finding(fid: int) -> dict:
     async with await get_db_func() as db:
-        rows = await _load(db, fid)
+        rows = await _load(db, fid) if fid else []
     if not rows:
         raise HTTPException(status_code=404, detail="Finding not found")
     return rows[0]

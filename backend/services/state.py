@@ -57,6 +57,10 @@ def record_addon_activity(name: str, entry: dict) -> None:
     seen["lines"] = (seen["lines"] + (entry.get("lines") or []))[-ADDON_LINES_MAX:]
 
 
+# Tareas de los addons, por id (ver services/addon_runs.py).
+addon_jobs: Dict[str, "object"] = {}
+
+
 # --- MCP (Model Context Protocol) ---
 # Puerta de acceso: el servidor `blackwire-mcp` (stdio, lanzado por el cliente de
 # IA) consulta este flag antes de CADA llamada de herramienta y la rechaza si está
