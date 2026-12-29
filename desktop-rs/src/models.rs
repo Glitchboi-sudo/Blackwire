@@ -350,12 +350,24 @@ pub struct ExtensionMeta {
     pub ui_schema: Option<serde_json::Value>,
     #[serde(default)]
     pub config: serde_json::Value,
-    pub custom_ui_file: Option<String>,
-    /// Motivo por el que el archivo no se puede cargar.
+    /// Motivo por el que no se puede cargar.
     pub error: Option<String>,
-    /// Cambió después de arrancar el proxy, que sigue con la versión anterior.
+    /// Nombre de su carpeta o archivo.
     #[serde(default)]
-    pub needs_restart: bool,
+    pub id: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub author: String,
+    /// `catalog`, `modified` (instalado y cambiado) u `own`.
+    #[serde(default)]
+    pub local: String,
+    /// Copia antigua que el catálogo sustituye.
+    #[serde(default)]
+    pub replaceable: bool,
+    /// `[{id, label}]` para el menú del historial.
+    #[serde(default)]
+    pub actions: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -365,6 +377,34 @@ pub struct ExtensionsResponse {
     /// Carpeta de extensiones, vista desde el backend.
     #[serde(default)]
     pub folder: String,
+}
+
+/// Entrada de GET /api/addons/catalog.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct CatalogAddon {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub author: String,
+    pub license: String,
+    pub min_blackwire: String,
+    pub tags: Vec<String>,
+    pub hooks: Vec<String>,
+    /// Versión instalada desde el catálogo.
+    pub installed: Option<String>,
+    /// Hay una carpeta con ese nombre, venga de donde venga.
+    pub present: bool,
+    pub update: bool,
+    pub compatible: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct CatalogResponse {
+    pub source: String,
+    pub addons: Vec<CatalogAddon>,
 }
 
 // --- Git ---

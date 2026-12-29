@@ -73,16 +73,9 @@ fn is_on(rule: &Value) -> bool {
     rule["enabled"].as_bool().unwrap_or(true)
 }
 
-/// Config de la extensión según el backend.
 async fn read_config(api: &ApiClient) -> Result<Value, ApiError> {
-    let v: Value = api.get("/api/extensions").await?;
-    let found = v["extensions"]
-        .as_array()
-        .and_then(|list| list.iter().find(|e| e["name"] == "match_replace"));
-    let ext = found.ok_or_else(|| {
-        ApiError::Server("extensión no disponible en el backend".into())
-    })?;
-    Ok(ext["config"].clone())
+    let v: Value = api.get("/api/extensions/match_replace").await?;
+    Ok(v["config"].clone())
 }
 
 struct Form {

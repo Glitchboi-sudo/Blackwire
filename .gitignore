@@ -2,7 +2,6 @@ venv
 projects
 backend/__pycache__
 backend/.proxy_config.json
-backend/extensions/.compiled_ui/
 
 # Archivos temporales y de configuración
 .backend.pid
@@ -38,3 +37,6 @@ packaging/frontend/
 # Salida de PyInstaller (app de escritorio nativa)
 /build/
 /dist/
+
+# Addons instalados o propios: el programa no incluye ninguno.
+/backend/extensions/

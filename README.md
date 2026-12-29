@@ -27,7 +27,7 @@
 
 - **Para Pentesters**: Interceptor completo, HTTPQL, Collections, Sensitive Discovery
 - **Portable**: Sin instalación compleja
-- **Extensible**: Sistema de plugins en Python con UI auto-generada
+- **Mínimo y extensible**: lo imprescindible de serie; lo demás, addons de un catálogo aparte
 - **Nativo**: App de escritorio Rust/egui, 17 temas, Import/Export compatible con Burp Suite
 - **IA-ready**: Servidor MCP integrado para que agentes de IA conduzcan BlackWire
 
@@ -68,72 +68,50 @@ cargo run --release --manifest-path desktop-rs/Cargo.toml
 
 ---
 
-## Extensiones
+## Addons
 
-Una extensión es un archivo Python que lee o modifica lo que pasa por el proxy: añadir
-cabeceras, reescribir respuestas, marcar tráfico… Blackwire ya incluye **Headers
-Injector**, **Match & Replace**, **Rate Limiter** y **Webhook.site**; se activan y
-configuran en la página **Extensions**.
+Blackwire trae lo necesario para un pentest y nada más. El resto se añade con **addons**:
+código Python que lee o modifica lo que pasa por el proxy, o que agrega acciones al
+historial. No hay ninguno instalado de serie.
 
-### Crea la tuya
+En la página **Extensions**:
 
-1. **Extensions → Nueva extensión…** crea un archivo de ejemplo que ya funciona. También
-   puedes crearlo a mano en la carpeta de extensiones:
+- **Catálogo**: busca, lee el código, instala y actualiza con un clic. Sale del repositorio
+  [Blackwire-Addons](https://github.com/Glitchboi-sudo/Blackwire-Addons).
+- **Instalados**: activa cada addon en el proyecto, ajusta sus opciones, depúralo o
+  desinstálalo.
 
-   | Instalación | Carpeta |
-   |---|---|
-   | App instalada | `~/Blackwire/extensions/` |
-   | Desde el código | `backend/extensions/` |
+### Crea el tuyo
 
-2. Edítalo:
+**Extensions → Nuevo…** crea una carpeta con un ejemplo que ya funciona (`addon.json`,
+`main.py` y `README.md`), con la misma forma que los del catálogo. Edita `main.py`:
 
 ```python
-"""Marca el tráfico de un host con una cabecera."""
-
-from mitmproxy import http
-
-EXTENSION_META = {
-    "name": "mark_traffic",  # igual que `name` en la clase
-    "title": "Mark Traffic",
-    "description": "Añade una cabecera a los requests de un host.",
-    "ui_schema": {
-        "type": "schema-driven",
-        "fields": [
-            {"name": "host", "label": "Host", "type": "text", "default": "",
-             "help": "Vacío = todos los hosts"},
-            {"name": "value", "label": "Valor", "type": "text", "default": "pentest"},
-        ],
-    },
-}
+FIELDS = [
+    {"name": "host", "label": "Host", "type": "text", "default": "",
+     "help": "Vacío = todos los hosts"},
+    {"name": "value", "label": "Valor", "type": "text", "default": "pentest"},
+]
 
 
-class MarkTraffic:
-    name = "mark_traffic"
-
-    def on_request(self, flow: http.HTTPFlow, cfg: dict, full_config: dict) -> None:
-        if cfg["host"] in flow.request.pretty_host:
-            flow.request.headers["X-Tester"] = cfg["value"]
-
-
-def register() -> MarkTraffic:
-    return MarkTraffic()
+def on_request(flow, cfg):
+    if cfg["host"] in flow.request.pretty_host:
+        flow.request.headers["X-Tester"] = cfg["value"]
 ```
 
-3. **Detén e inicia el proxy** (barra de estado): carga el código al arrancar.
-4. Pulsa **Activar** en la página Extensions. Las opciones salen de `ui_schema`, se
-   guardan solas y se aplican al siguiente request, sin reiniciar.
+Actívalo y listo: **los cambios se aplican al guardar**, sin reiniciar el proxy. **Depurar**
+muestra sus errores, lo que escribe con `print()` y cuánto tarda, y lo prueba con un request
+del historial sin enviar nada.
 
-Si algo falla al cargar, la tarjeta muestra el motivo; los errores de ejecución salen en
-**Proxy → Console** y el tráfico sigue su curso.
+- **Alcance**: solo el tráfico del proxy. No pasan por los addons los envíos de Repeater,
+  Intruder y demás herramientas, ni los GET a archivos estáticos.
+- **No bloquees** (`time.sleep`, peticiones de red): detienes todo el proxy. Usa `async def`.
+- **Es código con acceso a todo tu tráfico**: instala solo addons que hayas leído. El
+  catálogo garantiza que recibes lo que se publicó, no que sea de fiar.
 
-- **Alcance**: solo el tráfico del proxy. No pasan por las extensiones los envíos de
-  Repeater, Intruder y demás herramientas, ni los GET a archivos estáticos.
-- **No bloquees** dentro de una extensión (`time.sleep`, peticiones de red): detienes todo
-  el proxy.
-- **Es código con acceso a todo tu tráfico**: instala solo extensiones que hayas leído.
-
-Campos, hooks y más ejemplos en la
-[wiki](https://github.com/Glitchboi-sudo/Blackwire/wiki/07-Sistema-de-Extensiones).
+Los `.py` sueltos con `EXTENSION_META` y `register()` siguen funcionando en la misma carpeta
+(`~/Blackwire/extensions/`, o `backend/extensions/` desde el código). Campos, funciones y
+acciones en la [wiki](https://github.com/Glitchboi-sudo/Blackwire/wiki/07-Sistema-de-Extensiones).
 
 ---
 
@@ -161,7 +139,7 @@ Campos, hooks y más ejemplos en la
 - **WebSocket Viewer** - Captura y reenvío de frames WS
 
 ### Extensibilidad
-- **Extensiones** - Plugins en Python con formulario generado desde `ui_schema`
+- **Addons** - Catálogo aparte, con formularios y acciones propias, recarga en caliente y depuración
 - **Servidor MCP** - Expón BlackWire a agentes de IA (`blackwire-desktop --mcp`)
 
 ### Integración
@@ -200,7 +178,7 @@ Este proyecto es **espacio abierto para aprender y construir juntos**. Contribuc
 
 - **Bugs**: Reporta issues con pasos para reproducir
 - **Features**: Propón nuevas funcionalidades
-- **Extensions**: Crea plugins para automatización/testing
+- **Addons**: publícalos en [Blackwire-Addons](https://github.com/Glitchboi-sudo/Blackwire-Addons)
 - **Temas**: Agrega esquemas de color
 - **Docs**: Mejora documentación y ejemplos
 

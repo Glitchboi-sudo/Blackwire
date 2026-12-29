@@ -25,6 +25,7 @@ use crate::settings::Layout;
 use crate::widgets::{Axis, BodyView, Kind, method_label, split, status_badge};
 
 use super::Tab;
+use super::extensions::actions;
 use super::findings::history_evidence;
 use super::projects::data_revision;
 
@@ -98,6 +99,8 @@ pub enum RowAction {
     Annotate,
     Finding,
     Authz,
+    /// Posición en `actions::available()`.
+    Addon(usize),
     Delete,
 }
 
@@ -143,6 +146,17 @@ fn row_menu(ui: &mut egui::Ui, row: &RequestSummary) -> Option<RowAction> {
         if ui.button(*label).clicked() {
             picked = Some(*action);
             ui.close();
+        }
+    }
+    let addons = actions::available();
+    if !addons.is_empty() {
+        ui.separator();
+        for (i, action) in addons.iter().enumerate() {
+            let hint = format!("Addon: {}", action.title);
+            if ui.button(&action.label).on_hover_text(hint).clicked() {
+                picked = Some(RowAction::Addon(i));
+                ui.close();
+            }
         }
     }
     picked
@@ -529,6 +543,11 @@ impl HistoryTab {
                 }
             }
             RowAction::Authz => ctx.send_action(TabAction::TestAuthorization(id)),
+            RowAction::Addon(i) => {
+                if let Some(action) = actions::available().into_iter().nth(i) {
+                    ctx.send_action(TabAction::RunAddon { action, request: id });
+                }
+            }
             RowAction::ToggleSave => self.change(ctx, move |api| {
                 Box::pin(async move {
                     api.put(&format!("/api/requests/{id}/save"), &json!({})).await

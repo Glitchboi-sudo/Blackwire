@@ -33,7 +33,7 @@ static WIKI_PAGES: &[WikiPage] = &[
     },
     WikiPage {
         id: "extensions",
-        title: "Extensiones",
+        title: "Addons",
         md: EXTENSIONS_MD,
     },
     WikiPage {
@@ -67,7 +67,7 @@ El motor de interceptación es **mitmproxy**. Para ver tráfico HTTPS descifrado
 - **Decoder** (recetas Cipher encadenables y JWT) y visor de **WebSocket**.
 - **Macros** de sesión, **Match & Replace**, **Asset Profile** y **Webhook.site**.
 - **Comparer** con diff visual, **Site Map** jerárquico e **import/export** compatible con Burp Suite.
-- Sistema de **extensiones en Python** con UI auto-generada.
+- **Addons en Python** desde un catálogo aparte, con formularios y acciones propias.
 - Servidor **MCP** para usar Blackwire desde agentes de IA (`--mcp`).
 
 ## Organización del trabajo
@@ -381,70 +381,71 @@ req.tls eq true
 El menú **Presets**, junto al filtro, ofrece presets predefinidos (errores, solo GET/POST, 2xx/3xx). *Guardar filtro actual…* añade los tuyos al proyecto.
 "#;
 
-const EXTENSIONS_MD: &str = r#"# Extensiones
+const EXTENSIONS_MD: &str = r#"# Addons
 
-Una extensión es un archivo Python que lee o modifica lo que pasa por el proxy. Actívalas y ajusta sus opciones en la página **Extensions**: se guardan solas y se aplican al siguiente request.
+Un addon es código Python que lee o modifica lo que pasa por el proxy, o que añade acciones al historial. Blackwire no trae ninguno: se instalan desde el **Catálogo** de la página **Extensions**.
 
-## Incluidas
+- **Catálogo**: *Ver código* antes de *Instalar*. Se instalan inactivos.
+- **Instalados**: *Activar* es por proyecto. Las opciones se guardan solas y se aplican al siguiente request.
+- **Desinstalar** conserva la configuración. Si habías cambiado el código, se mueve a `.trash` en la carpeta de addons.
 
-- **Headers Injector**: añade cabeceras a todos los requests.
-- **Match & Replace**: sustituye texto o regex en URL, cabeceras y body. También tiene su propia página.
-- **Rate Limiter**: espera entre requests.
-- **Webhook.site**: recibe peticiones externas en una URL pública.
+## Crear uno
 
-## Crear una
-
-1. **Extensions → Nueva extensión…** crea un archivo de ejemplo que ya funciona. Va en `~/Blackwire/extensions/` con la app instalada, o en `backend/extensions/` desde el código.
-2. Edítalo con tu editor.
-3. **Detén e inicia el proxy**: carga el código al arrancar. La tarjeta avisa si falta hacerlo.
-4. Pulsa **Activar**.
+1. **Nuevo…** crea una carpeta con `addon.json`, `main.py` y `README.md`, y la abre.
+2. Edita `main.py`. Los cambios se aplican al guardar, sin reiniciar el proxy.
+3. Pulsa **Activar**, y **Depurar** para ver qué hace.
 
 ```python
-"""Marca el tráfico de un host con una cabecera."""
-
-from mitmproxy import http
-
-EXTENSION_META = {
-    "name": "mark_traffic",  # igual que `name` en la clase
-    "title": "Mark Traffic",
-    "description": "Añade una cabecera a los requests de un host.",
-    "ui_schema": {
-        "type": "schema-driven",
-        "fields": [
-            {"name": "host", "label": "Host", "type": "text", "default": "",
-             "help": "Vacío = todos los hosts"},
-            {"name": "value", "label": "Valor", "type": "text", "default": "pentest"},
-        ],
-    },
-}
+FIELDS = [
+    {"name": "host", "label": "Host", "type": "text", "default": "",
+     "help": "Vacío = todos los hosts"},
+    {"name": "value", "label": "Valor", "type": "text", "default": "pentest"},
+]
 
 
-class MarkTraffic:
-    name = "mark_traffic"
-
-    def on_request(self, flow: http.HTTPFlow, cfg: dict, full_config: dict) -> None:
-        if cfg["host"] in flow.request.pretty_host:
-            flow.request.headers["X-Tester"] = cfg["value"]
-
-
-def register() -> MarkTraffic:
-    return MarkTraffic()
+def on_request(flow, cfg):
+    if cfg["host"] in flow.request.pretty_host:
+        flow.request.headers["X-Tester"] = cfg["value"]
 ```
 
-## Hooks
+## Funciones
 
-Implementa solo los que necesites. Reciben `flow` (`mitmproxy.http.HTTPFlow`), `cfg` (opciones de esta extensión, con sus valores por defecto) y `full_config` (scope, intercept y todas las extensiones).
+Define solo las que necesites, normales o `async def`. `flow` es un `mitmproxy.http.HTTPFlow` y `cfg`, las opciones del addon con sus valores por defecto.
 
-| Hook | Cuándo |
+| Función | Cuándo |
 |------|--------|
-| `on_load(cfg, full_config)` | Al arrancar el proxy, también si está inactiva |
-| `on_request(flow, cfg, full_config)` | Antes de Intercept y de enviar el request |
-| `on_response(flow, cfg, full_config)` | Al recibir la respuesta |
-| `on_websocket_message(flow, cfg, full_config)` | Con cada mensaje WebSocket |
+| `on_load(cfg)` | Al cargarse, también si está inactivo |
+| `on_request(flow, cfg)` | Antes de Intercept y de enviar el request |
+| `on_response(flow, cfg)` | Al recibir la respuesta |
+| `on_websocket_message(flow, cfg)` | Con cada mensaje WebSocket |
+| `on_action(action, request, cfg)` | Al elegir una de sus acciones en el historial |
 
-## Campos de ui_schema
+## Acciones en el historial
 
-Tipos: `text`, `password`, `textarea`, `number` (`min`, `max`), `checkbox` y `select` (`options`). Todos admiten `label`, `default` y `help`; los de texto, `placeholder`.
+Aparecen al hacer clic derecho en un request, si el addon está activo.
+
+```python
+ACTIONS = [{"id": "resumen", "label": "Resumir request"}]
+
+
+def on_action(action, request, cfg):
+    return f"{request['method']} {request['url']}"
+```
+
+`request` lleva `id`, `method`, `url`, `headers`, `body`, `response_status`, `response_headers` y `response_body`. Devuelve un texto, que se muestra en una ventana, o `{"request": {...}}` para abrirlo en el Repeater. Tiene 20 segundos y corre en un proceso aparte.
+
+## Opciones
+
+`FIELDS` es el formulario, y cada campo una clave de `cfg`. Tipos: `text`, `password`, `textarea`, `number` (`min`, `max`), `checkbox`, `select` (`options`), `list` y `note`.
+
+- Todos admiten `label`, `default` y `help`; los de texto, `placeholder`.
+- `list` es una tabla editable: `fields` son sus columnas y `add`, el texto del botón.
+- `show_if: {"campo": valor}` lo muestra solo si otro campo vale eso.
+
+## Depurar
+
+- Lo que escribas con `print()` o `logging`, los errores con su línea, y los tiempos.
+- **Probar** pasa un request del historial por el addon y muestra qué cambia. No envía nada.
 
 ## Objeto Flow
 
@@ -457,12 +458,11 @@ flow.response.status_code / headers / content / text
 
 ## Ten en cuenta
 
-- El nombre debe ser igual en `EXTENSION_META["name"]` y en la clase.
 - Solo ven el tráfico del proxy: ni Repeater, Intruder y demás herramientas, ni los GET a archivos estáticos.
-- No bloquees (`time.sleep`, peticiones de red): detienes todo el proxy.
-- Un error no corta el tráfico: se muestra en **Proxy → Console**.
+- No bloquees (`time.sleep`, peticiones de red): detienes todo el proxy. Con `async def` puedes esperar.
 - La app instalada solo trae la biblioteca estándar, mitmproxy y las dependencias del backend.
-- Es código con acceso a todo tu tráfico: instala solo extensiones que hayas leído.
+- Es código con acceso a todo tu tráfico: instala solo addons que hayas leído.
+- Los `.py` sueltos con `EXTENSION_META` y `register()` siguen funcionando.
 "#;
 
 const TROUBLESHOOTING_MD: &str = r#"# Solución de problemas
@@ -495,11 +495,12 @@ kill <PID>
 2. La pantalla de inicio muestra el error y la ruta del log; pulsa **Reintentar**.
 3. Si el backend escucha en otra dirección, arranca la app con `BLACKWIRE_BASE_URL=http://host:puerto`.
 
-## Una extensión no aparece o no hace nada
+## Un addon no aparece o no hace nada
 
-- **No aparece**: el archivo `.py` debe estar en la carpeta de extensiones (botón *Abrir carpeta*) y no empezar por `_`. Pulsa **Recargar**.
-- **«No se puede cargar»**: la tarjeta muestra el error; suele ser de sintaxis o falta `register()`.
-- **No hace nada**: comprueba que está *Activa*, que reiniciaste el proxy tras cambiar el código y que el nombre coincide en `EXTENSION_META` y en la clase. Los errores salen en **Proxy → Console**.
+- **No aparece**: su carpeta debe tener `addon.json` y `main.py`, y no empezar por `_` ni por punto. Pulsa **Recargar**.
+- **«No se puede cargar»**: la tarjeta muestra el error; suele ser de sintaxis.
+- **No hace nada**: comprueba que está *Activo* en este proyecto y abre **Depurar**: ahí se ven las ejecuciones y los errores.
+- **El catálogo no carga**: el backend necesita internet para leerlo. Los addons ya instalados funcionan sin conexión.
 
 ## Base de datos bloqueada o corrupta
 

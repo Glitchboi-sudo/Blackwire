@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 env:
-  BW_VERSION: "2.6.0"
+  BW_VERSION: "3.0.0"
 
 jobs:
   # 1) Imagen Docker del backend (compartida por los 3 SO).
@@ -171,4 +171,4 @@ jobs:
           printf '%s\n' "${files[@]}"
           test "${#files[@]}" -eq 8
           gh release create "${GITHUB_REF_NAME}" "${files[@]}" --verify-tag \
-            --title "Blackwire ${BW_VERSION%.*} \"Buck\"" --notes-file packaging/RELEASE_NOTES.md
+            --title "Blackwire ${BW_VERSION%.*} \"Colima\"" --notes-file packaging/RELEASE_NOTES.md

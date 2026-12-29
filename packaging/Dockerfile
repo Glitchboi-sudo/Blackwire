@@ -31,9 +31,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 # / en el bundle de escritorio, no en este contenedor.
 COPY backend/ ./backend/
 
-# Copia de respaldo de las extensiones integradas para el seeding de primer arranque:
-# extensions/ se bind-montea desde el host; extensions_builtin/ queda en la imagen.
-RUN cp -r ./backend/extensions ./backend/extensions_builtin
+# Addons del usuario: se monta desde el host. El programa no incluye ninguno.
+RUN mkdir -p ./backend/extensions
 
 # Pre-generar el CA de mitmproxy como usuario blackwire para que exista en la imagen;
 # Docker lo copia a un volumen nombrado nuevo en el primer montaje.

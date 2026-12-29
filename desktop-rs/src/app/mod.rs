@@ -537,6 +537,10 @@ impl BlackwireApp {
             TabAction::SaveRepeater => {
                 return self.tabs.repeater.on_action(&action);
             }
+            // Sin cambiar de página: el resultado sale en una ventana.
+            TabAction::RunAddon { .. } => {
+                return self.tabs.extensions.on_action(&action);
+            }
             TabAction::SendToRepeater { .. } => TabId::Repeater,
             TabAction::SendToIntruder { .. } => TabId::Intruder,
             TabAction::SendToCipher(_) | TabAction::SendToJwt(_) => TabId::Cipher,
@@ -719,6 +723,7 @@ impl BlackwireApp {
             }
             id => self.tabs.get(id).ui(ui, &ctx),
         }
+        self.tabs.extensions.overlay(ui.ctx(), &ctx);
     }
 
     fn backend_page(&mut self, ui: &mut egui::Ui) {

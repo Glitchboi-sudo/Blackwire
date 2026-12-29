@@ -9,7 +9,6 @@ import time
 import hashlib
 import re
 import uuid
-import importlib.util
 from pathlib import Path
 from urllib.parse import urlparse
 import httpx
@@ -19,7 +18,8 @@ import sys
 import logging
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from utils.extension_config import effective_config  # noqa: E402
+from utils import match_replace  # noqa: E402
+from utils.addon_host import AddonHost, Reporter  # noqa: E402
 from utils.headers import to_dict, to_pairs  # noqa: E402
 
 _alog = logging.getLogger("blackwire.addon")
@@ -284,109 +284,33 @@ async def wait_for_action(
     return {"action": "forward"}
 
 
-class ExtensionBase:
-    name = "base"
-
-    def on_load(self, extension_config: dict, full_config: dict):
-        return
-
-    def on_request(self, flow: http.HTTPFlow, extension_config: dict, full_config: dict):
-        return
-
-    def on_response(self, flow: http.HTTPFlow, extension_config: dict, full_config: dict):
-        return
-
-    def on_websocket_message(self, flow: http.HTTPFlow, extension_config: dict, full_config: dict):
-        return
-
-
-def attach_meta(ext, meta: dict, filename: str) -> None:
-    """Asocia a la extensión sus metadatos: de ahí salen sus valores por defecto."""
-    name = meta.get("name")
-    if name and not getattr(ext, "name", ""):
-        ext.name = name
-    if name and ext.name != name:
-        _alog.warning(f"[blackwire][ext] {filename}: the class name '{ext.name}' is not "
-                      f"EXTENSION_META['name'] '{name}'; its settings will not apply")
-        return
-    ext._blackwire_meta = meta
-
-
-def extension_config(ext, stored: dict) -> dict:
-    meta = getattr(ext, "_blackwire_meta", {})
-    return effective_config(meta, stored.get(getattr(ext, "name", "")))
-
-
-def load_extensions() -> list:
-    extensions = []
-    if not EXTENSIONS_DIR.exists():
-        return extensions
-
-    for path in sorted(EXTENSIONS_DIR.glob("*.py")):
-        if path.name.startswith("_") or path.name == "__init__.py":
-            continue
-        module_name = f"blackwire_ext_{path.stem}"
-        try:
-            spec = importlib.util.spec_from_file_location(module_name, path)
-            if not spec or not spec.loader:
-                _alog.warning(f"[blackwire][ext] cannot load {path.name}: no spec")
-                continue
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            new_exts = []
-            if hasattr(module, "register"):
-                result = module.register()
-                if isinstance(result, list):
-                    new_exts = result
-                elif result:
-                    new_exts = [result]
-            elif hasattr(module, "Extension"):
-                new_exts = [module.Extension()]
-            for ext in new_exts:
-                if ext:
-                    attach_meta(ext, getattr(module, "EXTENSION_META", {}), path.name)
-                    extensions.append(ext)
-                    vlog(f"Loaded extension: {getattr(ext, 'name', path.stem)}")
-        except Exception as e:
-            _alog.warning(f"[blackwire][ext] failed to load {path.name}: {e}")
-    return extensions
+def report_addons(data: dict) -> None:
+    send_to_backend("/api/internal/addons", data)
 
 
 class BlackwireAddon:
     def __init__(self):
         self.config = load_config()
-        self.extensions = load_extensions()
-        self._init_extensions()
-
-    def _init_extensions(self):
-        ext_cfg = self.config.get("extensions", {})
-        for ext in self.extensions:
-            try:
-                _on_load = getattr(ext, "on_load", None)
-                if _on_load:
-                    _on_load(extension_config(ext, ext_cfg), self.config)
-            except Exception as e:
-                _alog.warning(f"[blackwire][ext] on_load failed ({getattr(ext, 'name', 'unknown')}): {e}")
+        # No puede llamarse `addons`: mitmproxy buscaría ahí otros suyos.
+        self.host = AddonHost(EXTENSIONS_DIR, Reporter(report_addons))
 
     def reload_config(self):
         """Reload configuration from file"""
         vlog('Reloading config from disk')
         self.config = load_config()
 
-    def _apply_extensions(self, hook: str, flow: http.HTTPFlow):
-        ext_cfg = self.config.get("extensions", {})
-        for ext in self.extensions:
-            ext_name = getattr(ext, "name", "")
-            cfg = extension_config(ext, ext_cfg)
-            if not cfg["enabled"]:
-                continue
-            fn = getattr(ext, hook, None)
-            if not fn:
-                continue
-            try:
-                fn(flow, cfg, self.config)
-            except Exception as e:
-                _alog.warning(f"[blackwire][ext] {hook} failed ({ext_name}): {e}")
+    async def running(self):
+        await self.host.refresh(self.config, force=True)
+
+    async def _apply_extensions(self, hook: str, flow: http.HTTPFlow):
+        """Match & Replace y, después, los addons activos."""
+        await self.host.refresh(self.config)
+        # Un addon con ese nombre es la versión del usuario: sustituye a la nuestra.
+        if match_replace.NAME not in self.host.names:
+            rules = (self.config.get("extensions") or {}).get(match_replace.NAME) or {}
+            if hook in ("on_request", "on_response"):
+                match_replace.apply(flow, rules, hook.removeprefix("on_"))
+        await self.host.apply(hook, flow, self.config)
 
     def log(self, entry) -> None:
         """Capture mitmproxy's own log messages and forward to Blackwire console.
@@ -440,7 +364,7 @@ class BlackwireAddon:
 
         # Extension hook before interception and capture
         try:
-            self._apply_extensions("on_request", flow)
+            await self._apply_extensions("on_request", flow)
         except Exception as e:
             _alog.warning(f"[blackwire] extension error in request hook: {e}")
 
@@ -510,7 +434,7 @@ class BlackwireAddon:
 
             # Extension hook before capture (wrapped to prevent 502s)
             try:
-                self._apply_extensions("on_response", flow)
+                await self._apply_extensions("on_response", flow)
             except Exception as e:
                 _alog.warning(f"[blackwire] extension error in response hook: {e}")
 
@@ -600,16 +524,16 @@ class BlackwireAddon:
         except Exception as e:
             _alog.warning(f"[blackwire] error in response hook for {flow.request.pretty_url}: {e}")
 
-    def websocket_message(self, flow: http.HTTPFlow):
+    async def websocket_message(self, flow: http.HTTPFlow):
         """Capture WebSocket messages"""
         assert flow.websocket is not None
 
         self.reload_config()
 
-        # Extension hook for websocket messages
-        self._apply_extensions("on_websocket_message", flow)
-
+        # Antes de esperar: después podría haber llegado otro.
         message = flow.websocket.messages[-1]
+
+        await self._apply_extensions("on_websocket_message", flow)
 
         data = {
             "method": "WS",

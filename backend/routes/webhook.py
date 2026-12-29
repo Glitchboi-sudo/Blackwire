@@ -17,7 +17,7 @@ from fastapi import APIRouter, Body, HTTPException
 from config import WEBHOOKSITE_BASE, WEBHOOKSITE_API_BASE
 from services import state
 from db import get_db
-from utils.extensions_loader import save_extension_config
+from services.extensions import save_extension_config
 
 router = APIRouter()
 

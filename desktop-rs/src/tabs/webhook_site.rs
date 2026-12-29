@@ -184,7 +184,7 @@ impl WebhookSiteTab {
 
     fn load_config(&mut self, ctx: &AppCtx) {
         self.config_rx = Some(Self::call(ctx, |api| {
-            Box::pin(async move { api.get("/api/extensions").await })
+            Box::pin(async move { api.get("/api/extensions/webhook_site").await })
         }));
     }
 
@@ -215,10 +215,8 @@ impl WebhookSiteTab {
         }));
     }
 
-    fn on_config(&mut self, extensions: &Value) {
-        let list = extensions["extensions"].as_array();
-        let ext = list.and_then(|l| l.iter().find(|e| e["name"] == "webhook_site"));
-        let config = ext.map_or(&Value::Null, |e| &e["config"]);
+    fn on_config(&mut self, answer: &Value) {
+        let config = &answer["config"];
         self.token_url = text(&config["token_url"]);
         self.token_id = text(&config["token_id"]);
         let key = text(&config["api_key"]);
@@ -619,9 +617,7 @@ mod tests {
     use super::*;
 
     fn config(key: Value) -> Value {
-        json!({"extensions": [{"name": "webhook_site", "config": {
-            "token_id": "t", "token_url": "http://w/t", "api_key": key,
-        }}]})
+        json!({"config": {"token_id": "t", "token_url": "http://w/t", "api_key": key}})
     }
 
     fn list(ids: &[&str]) -> Value {

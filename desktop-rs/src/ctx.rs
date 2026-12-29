@@ -67,6 +67,8 @@ pub enum TabAction {
     AddFinding { title: String, target: String, evidence: Vec<Value> },
     /// Repite un request del historial con las demás identidades.
     TestAuthorization(i64),
+    /// Ejecuta la acción de un addon sobre un request del historial.
+    RunAddon { action: crate::tabs::extensions::actions::AddonAction, request: i64 },
     /// Deja una request lista para "Añadir request actual" en Collections.
     AddToCollection {
         method: String,

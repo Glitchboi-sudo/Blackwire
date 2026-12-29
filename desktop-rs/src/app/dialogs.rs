@@ -132,7 +132,7 @@ impl BlackwireApp {
                 ui.heading(t("About Blackwire"));
                 ui.label("Blackwire — GUI (Rust · egui)");
                 let version = env!("CARGO_PKG_VERSION");
-                ui.label(format!("{} {version} \"Buck\"", t("Version")));
+                ui.label(format!("{} {version} \"Colima\"", t("Version")));
                 ui.label(t("Proxy interceptor HTTP/HTTPS for security testing."));
                 ui.label(format!("Backend: {}", crate::api::base_url()));
                 close_row(ui)

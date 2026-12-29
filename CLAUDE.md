@@ -32,7 +32,7 @@ Three constraints that will otherwise waste your time:
 Backend development commands live in the `Makefile` (run `make help` for the full list):
 - **Setup:** `make install` — venv + dependencies + mitmproxy certificate
 - **Start (background):** `make start` · **Foreground:** `make serve`
-- **Stop:** `make stop` · **Restart:** `make restart` (required after any backend change; an extension only needs the proxy stopped and started)
+- **Stop:** `make stop` · **Restart:** `make restart` (required after any backend change; addons reload on save)
 - **Verify environment:** `make verify`
 - **Clean (venv, caches, build):** `make clean`
 
@@ -48,15 +48,11 @@ Native desktop app (desktop/, PySide6/Qt — runs on the host)
 ```
 - **Backend** is a thin app factory (`main.py`) that registers one router per feature domain from `backend/routes/` (history/search, repeater, intercept, scope, proxy, collections, intruder, session, chepy, websocket, git, projects, export/import, webhook, extensions, internal). Shared mutable state and the proxy lifecycle live in `backend/services/` (`state.py`, `proxy_control.py`); data access in `backend/db.py`; pure helpers in `backend/utils/`. `mitm_addon.py` runs inside the mitmproxy process and talks to the API through the `.proxy_config.json` and `.action_*.json` files (its lifecycle is independent).
 - **Desktop app** (`desktop/blackwire_desktop/`) is a PySide6/Qt client of the backend REST+WS. `main.py` is the shell; each tool is a widget under `widgets/`; `api.py` is the only HTTP boundary; `docker_runtime.py` manages the backend container in packaged builds; `backend_server.py` runs uvicorn directly in dev. The MCP server lives separately in `mcp_server/`.
-- **Extensions** (`backend/extensions/`) get full access to `mitmproxy.http.HTTPFlow`. Preferred type: **Schema-Driven** (pure Python, UI auto-generated from `EXTENSION_META["ui_schema"]`, rendered by the desktop app). The legacy `.ui.jsx` "Dynamic JSX" / "Custom React" extension UIs were removed with the web frontend (v2.0.0). Minimal shape:
-  ```python
-  EXTENSION_META = {"name": "...", "title": "...", "description": "...", "ui_schema": {...}, "default_config": {...}}
-  class MyExtension:
-      name = "..."
-      def on_request(self, flow, cfg, full_config): ...
-  def register(): return MyExtension()
-  ```
-- **Expansion strategy** — prefer in order: (1) proxy/HTTP logic → an extension; (2) new endpoints → a `backend/routes/{feature}.py` registered in `backend/main.py`; (3) new UI → a widget under `desktop/blackwire_desktop/widgets/`, wired into `main.py`; (4) shared helper → `backend/utils/` or a module in `desktop/blackwire_desktop/`; (5) only if there is no alternative, edit `backend/main.py` / `desktop/.../main.py` with the minimum diff.
+- **Addons** live in their own repository, `Blackwire-Addons` (code + `index.json`); **this repo ships none**. `backend/extensions/` holds what the user installs or writes and is ignored by git. An addon is a folder with `addon.json` and `main.py` (`FIELDS`, `ACTIONS`, `on_request(flow, cfg)`…); single `.py` files with `EXTENSION_META`/`register()` still load.
+  - `utils/addons.py` — format and loading, shared by backend, proxy and runner. `utils/addon_host.py` — runs them in mitmproxy (live reload, timings, errors). `utils/addon_runner.py` — runs one on a stored request in a separate process. `services/catalog.py` — index, sha256 check, install/update/uninstall.
+  - Match & Replace, Webhook.site and Sensitive are tools, not addons; their settings share the project's `extensions` map, by name.
+  - Never delete user code: a modified or own addon goes to `.trash`. Paths from the index are validated before touching the disk.
+- **Expansion strategy** — prefer in order: (1) optional proxy/HTTP logic → an addon in `Blackwire-Addons`; (2) new endpoints → a `backend/routes/{feature}.py` registered in `backend/main.py`; (3) new UI → a widget under `desktop/blackwire_desktop/widgets/`, wired into `main.py`; (4) shared helper → `backend/utils/` or a module in `desktop/blackwire_desktop/`; (5) only if there is no alternative, edit `backend/main.py` / `desktop/.../main.py` with the minimum diff.
 
 # Out of Scope
 - Network-facing / multi-user authentication (the tool is designed for local, controlled use)
@@ -104,7 +100,7 @@ Native desktop app (desktop/, PySide6/Qt — runs on the host)
 # Project Structure
 ```
 Blackwire/
-├── backend/          # FastAPI app factory + routes/ services/ utils/ db.py + extensions/
+├── backend/          # FastAPI app factory + routes/ services/ utils/ db.py
 ├── desktop/          # Native PySide6/Qt app (blackwire_desktop/ + run.py) — the only UI
 ├── mcp_server/       # MCP server (blackwire-mcp): exposes Blackwire to AI agents (stdio)
 ├── packaging/        # Dockerfile (backend image), PyInstaller spec, compose, entrypoint
@@ -129,8 +125,8 @@ When working on a feature, follow these steps sequentially:
 # Known Pitfalls / Avoid
 - **Reintroducing a web frontend** — the web UI is EOL/removed (v2.0.0). All UI work goes in the native desktop app under `desktop/`.
 - **Hardcoding ports or absolute paths** — the project is 100% portable; use relative paths only.
-- **Putting proxy/HTTP logic in `main.py`** — it belongs in `backend/mitm_addon.py` or an extension.
-- **Not restarting after backend/extension changes** — there is no hot-reload; extensions are discovered at startup. Run `make restart`.
+- **Putting proxy/HTTP logic in `main.py`** — it belongs in `backend/mitm_addon.py` or an addon.
+- **Not restarting after backend changes** — there is no hot-reload of the backend. Run `make restart`.
 - **Logging intercepted request/response bodies** — they may contain credentials, tokens, and cookies. Never log them to stdout or server logs; use an explicit debug flag if needed.
 - **Sanitizing intercepted payloads** — don't. The tool's value is showing exactly what traverses the wire, including malformed or malicious content.
 - **Creating a router under `backend/routes/` without registering it in `main.py`** — FastAPI won't pick it up automatically.

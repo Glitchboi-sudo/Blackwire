@@ -37,7 +37,7 @@ class AddonTests(unittest.TestCase):
         self.sent: list = []
         for name, value in {
             "load_config": lambda: dict(CONFIG),
-            "load_extensions": lambda: [],
+            "EXTENSIONS_DIR": self.runtime / "none",
             "_send_console_log": lambda *a, **k: None,
             "_RUNTIME_DIR": self.runtime,
             "send_to_backend": lambda path, data: self.sent.append((path, data)),

@@ -20,6 +20,11 @@ _writable_dir = _data_dir.parent
 PROJECTS_DIR = _data_dir
 CURRENT_PROJECT_FILE = _writable_dir / ".current_project"
 EXTENSIONS_DIR = Path(__file__).parent / "extensions"
+# Igual que en desktop-rs/Cargo.toml: los addons declaran la versión mínima.
+VERSION = "3.0.0"
+# Repositorio de GitHub, otra URL con el mismo contenido, o una carpeta local.
+ADDONS_SOURCE = os.getenv("BLACKWIRE_ADDONS_SOURCE", "").strip() \
+    or "https://github.com/Glitchboi-sudo/Blackwire-Addons"
 PROXY_CONFIG_PATH = _writable_dir / ".proxy_config.json"
 # Dir escribible para todo el estado de runtime (config del proxy, archivos
 # .action_*.json, etc.). Derivado de BLACKWIRE_DATA, así un install de solo-lectura

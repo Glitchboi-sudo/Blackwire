@@ -20,7 +20,6 @@ from db import (get_project_config, save_project_config, init_db,
 from services import session_vars, state
 from services.proxy_control import update_proxy_config
 from utils.git_manager import GitManager
-from utils.extensions_loader import load_extension_metadata
 from schemas import Project
 
 router = APIRouter()
@@ -62,17 +61,9 @@ async def create_project(project: Project):
         raise HTTPException(status_code=400, detail="Project exists")
     get_project_path(project.name).mkdir(parents=True)
 
-    # Auto-inicializar todas las extensiones con su config por defecto.
-    extensions_config_init = {}
-    meta_list = load_extension_metadata()
-    for meta in meta_list:
-        ext_name = meta.get("name")
-        default_cfg = meta.get("default_config", {"enabled": False})
-        extensions_config_init[ext_name] = default_cfg
-
     config = {"name": project.name, "description": project.description, "scope_rules": [],
         "proxy_port": 8080, "proxy_mode": "regular", "proxy_args": "", "intercept_enabled": False,
-        "created_at": datetime.now().isoformat(), "extensions": extensions_config_init}
+        "created_at": datetime.now().isoformat(), "extensions": {}}
     await save_project_config(project.name, config)
     await init_db(project.name)
     git = GitManager(project.name)

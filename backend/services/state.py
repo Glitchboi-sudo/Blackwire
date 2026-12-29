@@ -27,7 +27,6 @@ connections: List[WebSocket] = []
 
 # --- Proceso mitmproxy ---
 proxy_process: Optional[subprocess.Popen] = None
-proxy_started_at: float = 0.0
 
 # --- Interceptación (requests/responses en espera + flags) ---
 intercepted_requests: Dict[str, dict] = {}
@@ -39,6 +38,24 @@ intercept_responses_enabled: bool = False
 scope_rules: List[dict] = []
 current_project: Optional[str] = None
 extensions_config: Dict[str, dict] = {}
+
+# --- Actividad de los addons en el proxy (tiempos, errores y registro) ---
+addon_activity: Dict[str, dict] = {}
+ADDON_LINES_MAX = 300
+
+
+def new_addon_activity() -> dict:
+    return {"calls": 0, "errors": 0, "total_ms": 0.0, "max_ms": 0.0, "lines": []}
+
+
+def record_addon_activity(name: str, entry: dict) -> None:
+    """Suma lo que envía el proxy, que lo manda por partes."""
+    seen = addon_activity.setdefault(name, new_addon_activity())
+    for key in ("calls", "errors", "total_ms"):
+        seen[key] += entry.get(key) or 0
+    seen["max_ms"] = max(seen["max_ms"], entry.get("max_ms") or 0.0)
+    seen["lines"] = (seen["lines"] + (entry.get("lines") or []))[-ADDON_LINES_MAX:]
+
 
 # --- MCP (Model Context Protocol) ---
 # Puerta de acceso: el servidor `blackwire-mcp` (stdio, lanzado por el cliente de

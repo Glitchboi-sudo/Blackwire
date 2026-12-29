@@ -3,6 +3,9 @@
 //! Cada field es `{name, type, label, placeholder, default, min, max,
 //! options: [{value,label} | texto], help, required}`; los valores viven en
 //! `config`. Un valor ausente se muestra con su default, sin escribirlo.
+//!
+//! `type: "list"` es una tabla editable cuyas columnas son `fields`; `type: "note"`,
+//! solo texto. `show_if: {campo: valor}` oculta un campo si otro no vale eso.
 
 use serde_json::{Map, Value, json};
 
@@ -14,6 +17,14 @@ pub fn schema_form(
 ) -> Vec<String> {
     let mut changed = Vec::new();
     for field in fields {
+        if !visible(field, fields, config) {
+            continue;
+        }
+        if field["type"] == "note" {
+            ui.weak(field["label"].as_str().unwrap_or_default());
+            ui.add_space(4.0);
+            continue;
+        }
         let Some(name) = field["name"].as_str() else { continue };
         let label = field["label"].as_str().unwrap_or(name);
         let required = if field["required"] == true { " *" } else { "" };
@@ -24,6 +35,7 @@ pub fn schema_form(
             "number" => number_input(ui, field, &current),
             "checkbox" => checkbox_input(ui, &current),
             "select" => select_input(ui, field, &current),
+            "list" => list_input(ui, field, &current),
             kind => text_input(ui, field, &current, kind),
         };
         if let Some(value) = edited {
@@ -38,6 +50,90 @@ pub fn schema_form(
     changed
 }
 
+fn value_of(field: &Value, config: &Map<String, Value>) -> Value {
+    let name = field["name"].as_str().unwrap_or_default();
+    config.get(name).cloned().unwrap_or_else(|| default_for(field))
+}
+
+fn visible(field: &Value, fields: &[Value], config: &Map<String, Value>) -> bool {
+    let Some(wanted) = field["show_if"].as_object() else { return true };
+    wanted.iter().all(|(name, value)| {
+        let other = fields.iter().find(|f| f["name"] == name.as_str());
+        other.is_some_and(|f| value_of(f, config) == *value)
+    })
+}
+
+/// Lista de objetos: una fila por elemento, con sus campos seguidos.
+fn list_input(ui: &mut egui::Ui, field: &Value, current: &Value) -> Option<Value> {
+    let columns = field["fields"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut rows = current.as_array().cloned().unwrap_or_default();
+    let (mut changed, mut remove, mut copy) = (false, None, None);
+    for (i, row) in rows.iter_mut().enumerate() {
+        ui.push_id((text(&field["name"]), i), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let mut item = row.as_object().cloned().unwrap_or_default();
+                for column in columns {
+                    if !visible(column, columns, &item) {
+                        continue;
+                    }
+                    if let Some(value) = cell(ui, column, &value_of(column, &item)) {
+                        item.insert(text(&column["name"]), value);
+                        changed = true;
+                    }
+                }
+                *row = Value::Object(item);
+                if ui.small_button("Duplicar").clicked() {
+                    copy = Some(i);
+                }
+                if ui.small_button("✕").on_hover_text("Eliminar").clicked() {
+                    remove = Some(i);
+                }
+            });
+        });
+    }
+    if let Some(i) = remove {
+        rows.remove(i);
+    } else if let Some(i) = copy {
+        rows.insert(i + 1, rows[i].clone());
+    }
+    changed |= remove.is_some() || copy.is_some();
+    if ui.button(field["add"].as_str().unwrap_or("Añadir")).clicked() {
+        let named = columns.iter().filter(|c| c["name"].is_string());
+        let new = named.map(|c| (text(&c["name"]), default_for(c))).collect();
+        rows.push(Value::Object(new));
+        changed = true;
+    }
+    changed.then_some(Value::Array(rows))
+}
+
+/// Un campo dentro de una fila: compacto y con la etiqueta como ayuda.
+fn cell(ui: &mut egui::Ui, column: &Value, current: &Value) -> Option<Value> {
+    let label = column["label"].as_str().unwrap_or_default();
+    let width = column["width"].as_f64().unwrap_or(180.0).clamp(40.0, 800.0) as f32;
+    match column["type"].as_str().unwrap_or("text") {
+        "number" => {
+            ui.label(label);
+            number_input(ui, column, current)
+        }
+        "checkbox" => {
+            let mut on = current.as_bool().unwrap_or(false);
+            ui.checkbox(&mut on, label).changed().then_some(Value::Bool(on))
+        }
+        "select" => select_input(ui, column, current),
+        kind => {
+            let mut value = text(current);
+            let hint = column["placeholder"].as_str().unwrap_or(label);
+            let edit = egui::TextEdit::singleline(&mut value)
+                .password(kind == "password")
+                .hint_text(hint)
+                .desired_width(width);
+            let resp = ui.add(edit);
+            let resp = if label.is_empty() { resp } else { resp.on_hover_text(label) };
+            resp.changed().then_some(Value::String(value))
+        }
+    }
+}
+
 fn default_for(field: &Value) -> Value {
     if let Some(default) = field.get("default") {
         return default.clone();
@@ -45,6 +141,7 @@ fn default_for(field: &Value) -> Value {
     match field["type"].as_str().unwrap_or("text") {
         "number" => json!(0),
         "checkbox" => json!(false),
+        "list" => json!([]),
         "select" => options(field).into_iter().next().map_or(Value::Null, |(v, _)| v),
         _ => json!(""),
     }
@@ -139,6 +236,20 @@ mod tests {
         let expected = vec![(json!("a"), "a".to_string()), (json!(2), "B".to_string())];
         assert_eq!(options(&field), expected);
         assert_eq!(default_for(&field), json!("a"));
+    }
+
+    #[test]
+    fn fields_can_depend_on_another() {
+        let fields = [
+            json!({"name": "to", "type": "select", "options": ["all", "one"]}),
+            json!({"name": "host", "show_if": {"to": "one"}}),
+        ];
+        let shown = |config: Value| {
+            visible(&fields[1], &fields, config.as_object().unwrap())
+        };
+        assert!(!shown(json!({})), "cuenta el valor por defecto");
+        assert!(shown(json!({"to": "one"})));
+        assert_eq!(default_for(&json!({"name": "l", "type": "list"})), json!([]));
     }
 
     #[test]

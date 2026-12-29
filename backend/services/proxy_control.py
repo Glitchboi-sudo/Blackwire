@@ -118,7 +118,6 @@ async def start_proxy(port: int = 8080, mode: str = "regular", extra_args: str =
 
     logger.debug('Spawning mitmproxy subprocess...')
     logger.info("Launching proxy subprocess: %s", " ".join(map(str, cmd)))
-    state.proxy_started_at = time.time()
     state.proxy_process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                            env={**os.environ, "PYTHONUNBUFFERED": "1"})
     # Dar un momento para inicializar y enlazar el puerto.
