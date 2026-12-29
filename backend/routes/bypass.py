@@ -2,10 +2,9 @@
 Bypass routes - Gestiona reglas para excluir URLs del proxy MITM
 """
 
-import json
 from datetime import datetime
-from typing import List, Optional
-from fastapi import APIRouter, HTTPException, Body
+from typing import Optional
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 router = APIRouter()

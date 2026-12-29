@@ -1,4 +1,4 @@
-//! Servidor MCP por stdio (`blackwire-desktop --mcp`), port de `mcp_server/`.
+//! Servidor MCP por stdio (`blackwire-desktop --mcp`).
 //!
 //! JSON-RPC 2.0, un mensaje por línea. Expone las 10 herramientas originales y las
 //! de Intruder, Collections, autorización y hallazgos (`mcp/tools.rs`) sobre el

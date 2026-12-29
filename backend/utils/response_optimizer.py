@@ -4,8 +4,6 @@ Prevents browser freezing by intelligently truncating and managing large content
 """
 
 import json
-import gzip
-import base64
 from typing import Dict, Any, Optional, Tuple
 
 from utils.headers import first
@@ -13,7 +11,6 @@ from utils.headers import first
 # Size limits in bytes
 MAX_PREVIEW_SIZE = 100 * 1024  # 100KB for preview
 MAX_INLINE_SIZE = 1 * 1024 * 1024  # 1MB max inline (beyond this, require explicit load)
-TRUNCATE_AT = 50 * 1024  # 50KB - truncate long strings at this point for preview
 
 
 def detect_content_type(content: str, headers: Optional[Dict] = None) -> str:
@@ -86,24 +83,6 @@ def get_content_size(content: Optional[str]) -> int:
     return len(content.encode('utf-8'))
 
 
-def compress_content(content: str) -> str:
-    """Compress content using gzip and return base64 encoded."""
-    if not content:
-        return ""
-
-    compressed = gzip.compress(content.encode('utf-8'))
-    return base64.b64encode(compressed).decode('ascii')
-
-
-def decompress_content(compressed: str) -> str:
-    """Decompress base64 encoded gzip content."""
-    if not compressed:
-        return ""
-
-    compressed_bytes = base64.b64decode(compressed.encode('ascii'))
-    return gzip.decompress(compressed_bytes).decode('utf-8')
-
-
 def optimize_request_detail(
     request_data: Dict[str, Any],
     include_full: bool = False,
@@ -129,7 +108,7 @@ def optimize_request_detail(
 
     if body and not include_full:
         if body_size > max_preview:
-            truncated_body, was_truncated = smart_truncate(body, max_preview, body_type)
+            truncated_body, _ = smart_truncate(body, max_preview, body_type)
             result['body'] = truncated_body
             result['body_truncated'] = True
         else:
@@ -148,7 +127,7 @@ def optimize_request_detail(
 
     if response_body and not include_full:
         if response_body_size > max_preview:
-            truncated_response, was_truncated = smart_truncate(response_body, max_preview, response_body_type)
+            truncated_response, _ = smart_truncate(response_body, max_preview, response_body_type)
             result['response_body'] = truncated_response
             result['response_body_truncated'] = True
         else:

@@ -12,28 +12,20 @@ pub struct Theme {
     /// Fondo de paneles.
     pub bg2: Color32,
     /// Fondo elevado (tarjetas, inputs).
-    #[allow(dead_code)]
     pub bg3: Color32,
     /// Hover / superficie resaltada.
     pub bgh: Color32,
     /// Bordes.
     pub brd: Color32,
     pub txt: Color32,
-    #[allow(dead_code)]
     pub txt2: Color32,
-    #[allow(dead_code)]
     pub txt3: Color32,
     /// Acento (selección e hyperlinks).
     pub accent: Color32,
-    #[allow(dead_code)]
     pub green: Color32,
-    #[allow(dead_code)]
     pub red: Color32,
-    #[allow(dead_code)]
     pub orange: Color32,
-    #[allow(dead_code)]
     pub purple: Color32,
-    #[allow(dead_code)]
     pub cyan: Color32,
 }
 

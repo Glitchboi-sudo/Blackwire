@@ -255,7 +255,6 @@ Gracias por el apoyo de **[Lychi3](https://www.linkedin.com/in/carlos-polanco-ma
 - [mitmproxy](https://mitmproxy.org/) — Motor de proxy
 - [FastAPI](https://fastapi.tiangolo.com/) — Backend API
 - [egui](https://github.com/emilk/egui) — App de escritorio nativa
-- [PyInstaller](https://pyinstaller.org/) — Empaquetado de escritorio
 - [MCP](https://modelcontextprotocol.io/) — Servidor para agentes de IA
 - [SQLite](https://www.sqlite.org/) — Base de datos
 

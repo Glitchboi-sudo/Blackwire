@@ -2,7 +2,7 @@
 //!
 //! Idioma fuente = **inglés**: `t("English source")` devuelve la traducción
 //! del idioma activo, o la propia cadena si no hay entrada. Los catálogos
-//! viven en `i18n/{es,pt}.json`. A diferencia de PySide6 el cambio es
+//! viven en `i18n/{es,pt}.json`. El cambio es
 //! inmediato (egui repinta todo cada frame), sin reiniciar la app.
 
 use std::collections::HashMap;
@@ -54,7 +54,7 @@ pub fn tf(source: &'static str, args: &[(&str, &str)]) -> String {
     out
 }
 
-/// Etiqueta de menú: traduce y quita los aceleradores de Qt (`&File`, `&&`).
+/// Etiqueta de menú: traduce y quita los aceleradores (`&File`, `&&`).
 pub fn menu(source: &'static str) -> String {
     t(source).replace("&&", "\0").replace('&', "").replace('\0', "&")
 }

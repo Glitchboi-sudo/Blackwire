@@ -1,8 +1,8 @@
 # Blackwire — Dockerfile del backend (API FastAPI + mitmproxy).
 #
 # La UI web fue retirada (EOL): la imagen contiene SOLO el backend. La interfaz es
-# la app de escritorio nativa (desktop/), que corre en el host, gestiona este
-# contenedor (ver desktop/blackwire_desktop/docker_runtime.py) y lo consume por
+# la app de escritorio nativa (desktop-rs/), que corre en el host, gestiona este
+# contenedor (ver desktop-rs/src/runtime.rs) y lo consume por
 # REST + WebSocket en :5000. El proxy de mitmproxy escucha en :8080.
 
 FROM python:3.11-slim
@@ -27,8 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Código del backend. El servidor MCP (mcp_server/) NO se incluye: corre en el host
-# / en el bundle de escritorio, no en este contenedor.
+# Código del backend. El servidor MCP va en la app de escritorio, no aquí.
 COPY backend/ ./backend/
 
 # Copia de respaldo de las extensiones integradas para el seeding de primer arranque:

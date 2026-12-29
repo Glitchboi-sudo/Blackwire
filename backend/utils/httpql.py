@@ -26,8 +26,6 @@ HTTPQL_FIELD_MAP = {
 }
 
 HTTPQL_NUMERIC = {("req", "len"), ("req", "port"), ("resp", "code"), ("resp", "len")}
-HTTPQL_STRING_OPS = {"eq", "ne", "cont", "ncont", "like", "nlike", "regex", "nregex"}
-HTTPQL_NUMERIC_OPS = {"eq", "ne", "gt", "gte", "lt", "lte"}
 
 
 def _compile_comparison(ns: str, field: str, op: str, value: str):

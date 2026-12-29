@@ -41,7 +41,7 @@ current_project: Optional[str] = None
 extensions_config: Dict[str, dict] = {}
 
 # --- MCP (Model Context Protocol) ---
-# Puerta de acceso: el servidor `blackwire-mcp` (stdio, lanzado por el cliente de
+# Puerta de acceso: el servidor MCP (stdio, lanzado por el cliente de
 # IA) consulta este flag antes de CADA llamada de herramienta y la rechaza si está
 # en False. Es el control real que la GUI enciende/apaga: gobierna si un agente
 # externo puede leer el tráfico interceptado (credenciales/tokens en vivo) o

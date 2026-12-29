@@ -2,8 +2,8 @@
 """
 Blackwire — Backend (FastAPI).
 
-App factory delgada: configura logging, ciclo de vida (lifespan), middleware,
-registro de routers por dominio y servido del frontend estático. Toda la lógica
+App factory delgada: configura logging, ciclo de vida (lifespan), middleware
+y registro de routers por dominio. Toda la lógica
 de negocio vive en backend/routes/ (endpoints), backend/services/ y backend/db.py
 (estado + acceso a datos) y backend/utils/ (helpers).
 """
@@ -15,12 +15,11 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from starlette.middleware.gzip import GZipMiddleware
 
-from config import PROJECTS_DIR, get_project_db
+from config import PROJECTS_DIR
 from services import state, watchdog
 from services.guard import ApiGuard
 from db import get_db, get_db_with_regex, init_db, load_project_settings
 from services.proxy_control import stop_proxy
-from utils.httpql import compile_httpql_ast
 
 # --- Routers por dominio ---
 from proxy_console import router as console_router, setup_console_handler
@@ -36,8 +35,7 @@ from routes.git import router as git_router, init_git_routes
 from routes.intruder import router as intruder_router, init_intruder_routes
 from routes.session import router as session_router, init_session_routes
 from routes.findings import router as findings_router, init_findings_routes
-from routes.search import (router as search_router, init_search_routes,
-                           REQ_LIST_COLS, row_to_list_item)
+from routes.search import router as search_router, init_search_routes
 # Routers con estado (importan sus dependencias directamente; no requieren init)
 from routes.projects import router as projects_router
 from routes.export_import import router as export_import_router
@@ -81,10 +79,7 @@ app = FastAPI(title="Blackwire API", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=500)
 
 # Inyectar dependencias en los routers que lo requieren.
-init_routes(get_db=get_db, get_project_db=get_project_db,
-            get_current_project=state.get_current_project,
-            req_list_cols=REQ_LIST_COLS, row_to_list_item=row_to_list_item,
-            compile_httpql_ast=compile_httpql_ast)
+init_routes(get_db=get_db)
 init_bypass_routes(get_db=get_db)
 init_rendering_routes(get_db=get_db)
 init_repeater_routes(get_db=get_db)
@@ -113,7 +108,7 @@ app.add_middleware(ApiGuard)
 
 # --- Raíz ---
 # La UI web fue retirada (EOL): la única interfaz es la app de escritorio nativa
-# (`desktop/`), que consume este backend por REST + WebSocket. La raíz devuelve
+# (`desktop-rs/`), que consume este backend por REST + WebSocket. La raíz devuelve
 # solo un descriptor del servicio.
 @app.get("/")
 async def root():

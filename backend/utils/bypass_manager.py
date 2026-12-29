@@ -87,13 +87,6 @@ class BypassManager:
                 # Log error pero continuar con otras reglas
                 print(f"Error loading bypass rule {data.get('id')}: {e}")
 
-    def should_bypass(self, url: str) -> bool:
-        """Verifica si una URL debe ser bypassed"""
-        for rule in self.rules:
-            if rule.matches(url):
-                return True
-        return False
-
     def get_ignore_hosts_pattern(self) -> Optional[str]:
         """
         Genera el patrón para mitmproxy --ignore-hosts

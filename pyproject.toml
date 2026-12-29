@@ -17,11 +17,6 @@ Homepage = "https://github.com/Glitchboi-sudo/Blackwire"
 Repository = "https://github.com/Glitchboi-sudo/Blackwire"
 Wiki = "https://github.com/Glitchboi-sudo/Blackwire/wiki"
 
-[project.scripts]
-# Servidor MCP por stdio; lo lanza el cliente de IA (Claude Desktop/Code).
-# En desarrollo equivale a `python -m mcp_server.server`.
-blackwire-mcp = "mcp_server.server:main"
-
 [tool.ruff]
 # El backend se ejecuta con cwd=backend (imports planos), por eso es la raíz de código.
 src = ["backend"]

@@ -1,5 +1,4 @@
-//! Ciclo de vida del backend (equivale a `backend_server.py` +
-//! `docker_runtime.py`).
+//! Ciclo de vida del backend.
 //!
 //! - **host**: uvicorn como subproceso (desarrollo). Solo se detiene lo que
 //!   arrancamos nosotros.
@@ -138,8 +137,8 @@ impl Runtime {
 }
 
 // --------------------------------------------------------------------------
-// Propiedad del backend: marcador de la sesión MCP (mismo archivo y formato
-// que `docker_runtime.py` y `mcp_server/server.py`: solo el PID en texto).
+// Propiedad del backend: marcador de la sesión MCP (solo el PID,
+// en texto).
 // --------------------------------------------------------------------------
 
 pub fn mcp_lock_path() -> PathBuf {
