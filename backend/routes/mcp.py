@@ -2,8 +2,8 @@
 """
 Router de la puerta MCP (Model Context Protocol).
 
-El servidor `blackwire-mcp` (proceso stdio aparte, lanzado por el cliente de IA)
-NO es parte de este backend: vive en `mcp_server/` y habla con la API por
+El servidor MCP (`blackwire-desktop --mcp`, proceso stdio aparte, lanzado por el cliente de IA)
+NO es parte de este backend: vive en `desktop-rs/src/mcp.rs` y habla con la API por
 localhost. Este router expone solo la *puerta* que la GUI nativa controla:
 
   - estado de la puerta (`enabled`) y conteo de actividad,

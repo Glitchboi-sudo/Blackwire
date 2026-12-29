@@ -9,7 +9,7 @@ import hashlib
 import json
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 from weakref import WeakKeyDictionary
 
 import aiosqlite

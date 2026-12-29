@@ -3,28 +3,26 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 # Project Overview
-BlackWire is a self-hosted, portable HTTP/HTTPS proxy interceptor for security testing, traffic analysis, and web-application debugging — a lightweight, extensible alternative to Burp Suite and OWASP ZAP. Stack: **FastAPI + Python** backend, **mitmproxy** (interception engine), **SQLite, one database per project**, and a **native PySide6/Qt desktop app** as the only UI. In-code comments are bilingual (ES/EN).
+BlackWire is a self-hosted, portable HTTP/HTTPS proxy interceptor for security testing, traffic analysis, and web-application debugging — a lightweight, extensible alternative to Burp Suite and OWASP ZAP. Stack: **FastAPI + Python** backend, **mitmproxy** (interception engine), **SQLite, one database per project**, and a **native Rust/egui desktop app** as the only UI. In-code comments are bilingual (ES/EN).
 
-> **The web UI is EOL (removed).** As of v2.0.0 the React/web frontend has been deleted and is no longer maintained. The **only** interface is the native desktop app (PySide6/Qt) in [`desktop/`](desktop/); it runs on the host, consumes the backend over REST + WebSocket, and manages the backend as a Docker container ([`desktop/blackwire_desktop/docker_runtime.py`](desktop/blackwire_desktop/docker_runtime.py)). It is packaged with PyInstaller ([`packaging/blackwire-desktop.spec`](packaging/blackwire-desktop.spec)) and produced, with the backend Docker image, by `.github/workflows/desktop.yml` on a `v*` tag. An MCP server ([`mcp_server/`](mcp_server/), launchable as `blackwire-desktop --mcp`) exposes Blackwire to AI agents. **All new UI work goes in `desktop/`, never a web frontend.**
-
-> **The desktop app is now Rust.** As of v2.5.0 releases ship the Rust/egui app in [`desktop-rs/`](desktop-rs/) (see [`desktop-rs/STATE.md`](desktop-rs/STATE.md)), which also contains the MCP server. `desktop/` (PySide6) and `mcp_server/` are kept as the reference implementation and are no longer packaged. **New UI work goes in `desktop-rs/`.**
+> **The only interface is the native Rust/egui app** in [`desktop-rs/`](desktop-rs/) (see [`desktop-rs/STATE.md`](desktop-rs/STATE.md)). It runs on the host, consumes the backend over REST + WebSocket, manages the backend as a Docker container ([`desktop-rs/src/runtime.rs`](desktop-rs/src/runtime.rs)) and includes the MCP server (`blackwire-desktop --mcp`). `.github/workflows/desktop.yml` builds the installers and the backend image on a `v*` tag. The web UI (removed in v2.0.0) and the PySide6 app (replaced in v2.5.0) live only in git history. **All new UI work goes in `desktop-rs/`.**
 
 # Current State
-Built and verified: proxy interception, **Repeater**, **HTTPQL** filtering, **Site Map**, **Sensitive Discovery** (50+ patterns + Shannon entropy), **JWT analyzer**, **Cipher** (chainable encode/hash/crypto ops), **WebSocket viewer**, **Collections** with JSONPath variables, **Session rules**, **Compare** (LCS diff), Git integration, Burp-compatible import/export, 15 themes, and the **extension system**.
+Built and verified: proxy interception, **Repeater**, **HTTPQL** filtering, **Site Map**, **Sensitive Discovery** (50+ patterns + Shannon entropy), **JWT analyzer**, **Cipher** (chainable encode/hash/crypto ops), **WebSocket viewer**, **Collections** with JSONPath variables, **Session rules**, **Compare** (LCS diff), Git integration, Burp-compatible import/export, 17 themes, and the **extension system**.
 
-The codebase has been **fully de-monolithized**: the backend is an app factory (`backend/main.py`) plus one FastAPI router per domain under `backend/routes/`, shared state/services in `backend/services/`, and helpers in `backend/utils/`. The UI is the native desktop app under `desktop/blackwire_desktop/` (shell in `main.py`, one widget per tool under `widgets/`, REST client in `api.py`). **Not yet built:** multi-user authentication; automated tests.
+The codebase has been **fully de-monolithized**: the backend is an app factory (`backend/main.py`) plus one FastAPI router per domain under `backend/routes/`, shared state/services in `backend/services/`, and helpers in `backend/utils/`. The UI is the native desktop app under `desktop-rs/src/` (shell in `app/`, one page per tool under `tabs/`, REST client in `api/`). **Not yet built:** multi-user authentication.
 
 # Environment Setup (read this first)
-Requires **Python 3.9+**. The desktop app additionally needs **PySide6/Qt** (and, to run the MCP server, the deps in `mcp_server/requirements.txt`).
+Requires **Python 3.9+**. The desktop app additionally needs a stable **Rust** toolchain.
 ```bash
 git clone https://github.com/Glitchboi-sudo/Blackwire.git
 cd Blackwire
 make install                 # venv + backend deps + mitmproxy cert
 make start                   # start the backend (FastAPI + mitmproxy) in the background
-python desktop/run.py        # launch the native desktop app (needs PySide6 on the host)
+cargo run --release --manifest-path desktop-rs/Cargo.toml   # launch the desktop app
 ```
 Three constraints that will otherwise waste your time:
-- **There is no web UI.** It was removed in v2.0.0 (EOL). The only interface is the native desktop app in `desktop/`; do not reintroduce a browser frontend.
+- **There is no web UI.** It was removed in v2.0.0 (EOL). The only interface is the native desktop app in `desktop-rs/`; do not reintroduce a browser frontend.
 - **The API needs a token when `BLACKWIRE_TOKEN` is set** (always in packaged builds) and never answers web pages: see `backend/services/guard.py`. Everything that writes history goes through `backend/services/capture.py`, and every tool sends through `backend/services/sender.py`. Headers are `{name: value}`, with a list as value for repeated names (`backend/utils/headers.py`).
 - **The mitmproxy CA lives at `~/.mitmproxy/`.** If HTTPS interception breaks, delete that directory and run `make cert`.
 
@@ -36,7 +34,7 @@ Backend development commands live in the `Makefile` (run `make help` for the ful
 - **Verify environment:** `make verify`
 - **Clean (venv, caches, build):** `make clean`
 
-Desktop app: `python desktop/run.py` (GUI) · `python desktop/run.py --selftest` (headless smoke test) · `blackwire-desktop --mcp` (MCP server, stdio).
+Desktop app (in `desktop-rs/`): `cargo run --release` (GUI) · `cargo test` · `cargo run -- --selftest` (headless smoke test) · `cargo run -- --mcp` (MCP server, stdio). Backend tests: `python -m unittest discover -s tests`.
 
 # Architecture
 ```
@@ -44,15 +42,15 @@ Client traffic → mitmproxy (backend/mitm_addon.py, :8080)
                      ↕ hooks: on_request / on_response
 FastAPI (backend/main.py, :5000) ↔ SQLite (projects/{name}/blackwire.db)
                      ↕ REST + WebSocket
-Native desktop app (desktop/, PySide6/Qt — runs on the host)
+Native desktop app (desktop-rs/, Rust/egui — runs on the host)
 ```
 - **Backend** is a thin app factory (`main.py`) that registers one router per feature domain from `backend/routes/` (history/search, repeater, intercept, scope, proxy, collections, intruder, session, chepy, websocket, git, projects, export/import, webhook, extensions, internal). Shared mutable state and the proxy lifecycle live in `backend/services/` (`state.py`, `proxy_control.py`); data access in `backend/db.py`; pure helpers in `backend/utils/`. `mitm_addon.py` runs inside the mitmproxy process and talks to the API through the `.proxy_config.json` and `.action_*.json` files (its lifecycle is independent).
-- **Desktop app** (`desktop/blackwire_desktop/`) is a PySide6/Qt client of the backend REST+WS. `main.py` is the shell; each tool is a widget under `widgets/`; `api.py` is the only HTTP boundary; `docker_runtime.py` manages the backend container in packaged builds; `backend_server.py` runs uvicorn directly in dev. The MCP server lives separately in `mcp_server/`.
+- **Desktop app** (`desktop-rs/src/`) is an egui client of the backend REST+WS. `app/` is the shell; each tool is a page under `tabs/`; `api/` is the HTTP boundary; `runtime.rs` manages the backend (Docker container in packaged builds, uvicorn in dev); `mcp.rs` and `mcp/` are the MCP server.
 - **Addons** live in their own repository, `Blackwire-Addons` (code + `index.json`); **this repo ships none**. `backend/extensions/` holds what the user installs or writes and is ignored by git. An addon is a folder with `addon.json` and `main.py` (`FIELDS`, `ACTIONS`, `on_request(flow, cfg)`…); single `.py` files with `EXTENSION_META`/`register()` still load.
   - `utils/addons.py` — format and loading, shared by backend, proxy and runner. `utils/addon_host.py` — runs them in mitmproxy (live reload, timings, errors). `utils/addon_runner.py` — runs one on a stored request in a separate process. `services/catalog.py` — index, sha256 check, install/update/uninstall.
   - Match & Replace, Webhook.site and Sensitive are tools, not addons; their settings share the project's `extensions` map, by name.
   - Never delete user code: a modified or own addon goes to `.trash`. Paths from the index are validated before touching the disk.
-- **Expansion strategy** — prefer in order: (1) optional proxy/HTTP logic → an addon in `Blackwire-Addons`; (2) new endpoints → a `backend/routes/{feature}.py` registered in `backend/main.py`; (3) new UI → a widget under `desktop/blackwire_desktop/widgets/`, wired into `main.py`; (4) shared helper → `backend/utils/` or a module in `desktop/blackwire_desktop/`; (5) only if there is no alternative, edit `backend/main.py` / `desktop/.../main.py` with the minimum diff.
+- **Expansion strategy** — prefer in order: (1) optional proxy/HTTP logic → an addon in `Blackwire-Addons`; (2) new endpoints → a `backend/routes/{feature}.py` registered in `backend/main.py`; (3) new UI → a page under `desktop-rs/src/tabs/`, registered in `tabs/mod.rs`; (4) shared helper → `backend/utils/` or a module in `desktop-rs/src/`; (5) only if there is no alternative, edit `backend/main.py` / `desktop-rs/src/app/mod.rs` with the minimum diff.
 
 # Out of Scope
 - Network-facing / multi-user authentication (the tool is designed for local, controlled use)
@@ -101,10 +99,9 @@ Native desktop app (desktop/, PySide6/Qt — runs on the host)
 ```
 Blackwire/
 ├── backend/          # FastAPI app factory + routes/ services/ utils/ db.py
-├── desktop/          # Native PySide6/Qt app (blackwire_desktop/ + run.py) — the only UI
-├── mcp_server/       # MCP server (blackwire-mcp): exposes Blackwire to AI agents (stdio)
-├── packaging/        # Dockerfile (backend image), PyInstaller spec, compose, entrypoint
-├── assets/           # Banner, icon, and .desktop entry
+├── desktop-rs/       # Native Rust/egui app — the only UI — and MCP server (stdio)
+├── packaging/        # Dockerfile (backend image), compose, entrypoint, installers
+├── assets/           # Banner and icon
 ├── projects/         # One SQLite database per project (generated)
 ├── Makefile          # Backend development commands (make help)
 ├── pyproject.toml    # Project metadata and tooling config
@@ -123,7 +120,7 @@ When working on a feature, follow these steps sequentially:
 - Do not commit directly to `main`. Always create a new branch (`feat/name`, `fix/name`).
 
 # Known Pitfalls / Avoid
-- **Reintroducing a web frontend** — the web UI is EOL/removed (v2.0.0). All UI work goes in the native desktop app under `desktop/`.
+- **Reintroducing a web frontend** — the web UI is EOL/removed (v2.0.0). All UI work goes in the native desktop app under `desktop-rs/`.
 - **Hardcoding ports or absolute paths** — the project is 100% portable; use relative paths only.
 - **Putting proxy/HTTP logic in `main.py`** — it belongs in `backend/mitm_addon.py` or an addon.
 - **Not restarting after backend changes** — there is no hot-reload of the backend. Run `make restart`.

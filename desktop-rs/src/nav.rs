@@ -16,7 +16,7 @@ pub struct NavSection {
     pub items: &'static [TabId],
 }
 
-/// Mismo orden que el shell PySide6: Config · Traffic · Tools.
+/// Orden de la barra: Config · Traffic · Tools.
 pub const SECTIONS: &[NavSection] = &[
     NavSection {
         title: "Config",

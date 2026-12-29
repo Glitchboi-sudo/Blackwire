@@ -32,7 +32,7 @@ PROXY_CONFIG_PATH = _writable_dir / ".proxy_config.json"
 RUNTIME_DIR = _writable_dir
 
 # NOTA: la UI web fue retirada (EOL). Ya no hay constantes FRONTEND_*/APP_JSX/etc.;
-# la única interfaz es la app de escritorio nativa (desktop/) que consume el REST.
+# la única interfaz es la app de escritorio nativa (desktop-rs/) que consume el REST.
 
 # Directorio del backend (resuelto) — usado para los archivos .action_*.json
 # que mitm_addon.py lee en su loop de polling.

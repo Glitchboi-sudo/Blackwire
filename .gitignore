@@ -4,9 +4,7 @@ backend/__pycache__
 backend/.proxy_config.json
 
 # Archivos temporales y de configuración
-.backend.pid
 .current_project
-.proxy_port
 
 # Backups y carpetas de desarrollo
 .recovery_backups/
@@ -25,17 +23,10 @@ backend/.action_*.json
 # Runtime del Makefile (pid/logs)
 .run/
 
-# Dependencias y artefactos generados
-node_modules/
-.compiled_ui/
-
 # Artefactos de empaquetado de escritorio (packaging/)
 packaging/blackwire-image.tar.gz
-packaging/backend/
-packaging/frontend/
 
-# Salida de PyInstaller (app de escritorio nativa)
-/build/
+# Salida de packaging/stage-rust.sh
 /dist/
 
 # Addons instalados o propios: el programa no incluye ninguno.

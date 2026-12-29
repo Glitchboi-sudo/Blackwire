@@ -4,7 +4,7 @@
 
 [project]
 name = "blackwire"
-version = "2.6.0"
+version = "3.0.0"
 description = "Proxy interceptor HTTP/HTTPS para pruebas de seguridad — alternativa ligera y extensible a Burp Suite/OWASP ZAP."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -16,11 +16,6 @@ keywords = ["proxy", "mitmproxy", "pentest", "security", "http", "intercept", "b
 Homepage = "https://github.com/Glitchboi-sudo/Blackwire"
 Repository = "https://github.com/Glitchboi-sudo/Blackwire"
 Wiki = "https://github.com/Glitchboi-sudo/Blackwire/wiki"
-
-[project.scripts]
-# Servidor MCP por stdio; lo lanza el cliente de IA (Claude Desktop/Code).
-# En desarrollo equivale a `python -m mcp_server.server`.
-blackwire-mcp = "mcp_server.server:main"
 
 [tool.ruff]
 # El backend se ejecuta con cwd=backend (imports planos), por eso es la raíz de código.

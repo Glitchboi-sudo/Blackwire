@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Prepara dist/ con la app Rust (desktop-rs/) para los mismos scripts de
-# instaladores que usaba la salida de PyInstaller.
+# Prepara dist/ con la app Rust (desktop-rs/) para los scripts de
+# instaladores.
 # Uso: packaging/stage-rust.sh [version]
 # Requiere el binario release ya compilado. El compose y la imagen del backend
 # se copian junto al ejecutable: ahí los busca desktop-rs/src/runtime.rs.

@@ -4,9 +4,7 @@ This module handles request retrieval with intelligent truncation and lazy loadi
 """
 
 import json
-import aiosqlite
-from typing import Optional
-from fastapi import APIRouter, HTTPException, Body, Query
+from fastapi import APIRouter, HTTPException, Query
 from pathlib import Path
 
 # Import optimizer
@@ -18,24 +16,12 @@ router = APIRouter()
 
 # These will be injected by main.py
 get_db_func = None
-get_project_db_func = None
-get_current_project_func = None
-REQ_LIST_COLS = None
-row_to_list_item_func = None
-compile_httpql_ast_func = None
 
 
-def init_routes(get_db, get_project_db, get_current_project, req_list_cols, row_to_list_item, compile_httpql_ast):
+def init_routes(get_db):
     """Initialize route dependencies from main.py"""
-    global get_db_func, get_project_db_func, get_current_project_func
-    global REQ_LIST_COLS, row_to_list_item_func, compile_httpql_ast_func
-
+    global get_db_func
     get_db_func = get_db
-    get_project_db_func = get_project_db
-    get_current_project_func = get_current_project
-    REQ_LIST_COLS = req_list_cols
-    row_to_list_item_func = row_to_list_item
-    compile_httpql_ast_func = compile_httpql_ast
 
 
 @router.get("/api/v2/requests/{rid}/detail")

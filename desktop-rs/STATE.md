@@ -1,8 +1,8 @@
-# Blackwire desktop en Rust (egui): estado del port
+# Blackwire desktop en Rust (egui): estado
 
-Port de `desktop/blackwire_desktop/` (PySide6, v2.1.1) y de `mcp_server/` a un
-único binario. El backend (FastAPI + mitmproxy) no cambia: la app lo consume por
-REST, WebSocket y SSE.
+App de escritorio y servidor MCP en un único binario. Consume el backend
+(FastAPI + mitmproxy) por REST, WebSocket y SSE. La app anterior en Python
+(PySide6) está en el historial de git, hasta el tag `v2.6.0`.
 
 ## Uso
 
@@ -41,31 +41,30 @@ Para desarrollar, usa otro backend con `BLACKWIRE_BASE_URL`, no el de trabajo.
 | `src/mcp.rs`, `src/mcp/` | Servidor MCP |
 | `i18n/` | Catálogos es/pt (el inglés es el idioma fuente) |
 
-## Diferencias con la app en Python
+## Comportamiento
 
 - El idioma se aplica al momento, sin reiniciar.
 - «Forward modified» envía solo lo editado: no altera bodies binarios o truncados.
 - Sensitive se detiene en 200.000 resultados y lo avisa.
 - Importar Burp solo se permite en el proyecto activo (ver abajo).
 - Repeater abre al arrancar todas las pestañas guardadas del proyecto.
-- Se conservan extras del port previo (p. ej. temas, extensiones en la barra).
 
 ## Pendiente
 
 - Las tareas de Authorization no sobreviven a cerrar la app.
 - Probar Webhook.site contra el servicio real.
 - Probar los diálogos nativos de abrir/guardar y los imports muy grandes.
-- La mayoría de páginas solo están en español, como en Python; se traducen la
+- La mayoría de páginas solo están en español; se traducen la
   shell, Intercept y MCP.
-- La paleta no ordena por relevancia, igual que en Python.
+- La paleta no ordena por relevancia.
 - Probar a mano los instaladores en macOS y Windows (CI solo los construye).
 
-## Acceso a la API (v2.5.1)
+## Acceso a la API (v2.6.0)
 
 - `backend/services/guard.py` exige `X-Blackwire-Token` si el backend tiene
   `BLACKWIRE_TOKEN`; sin él (p. ej. `make start`) rechaza lo que venga de una web.
 - `src/token.rs` crea el token y lo pasa al contenedor o a uvicorn; el addon del proxy
-  lo hereda. Los clientes Python de `desktop/` solo funcionan sin token.
+  lo hereda.
 - Las páginas de render/replay se abren con un ticket temporal y en `sandbox`.
 
 ## Envío, sesión y hallazgos (v2.6.0)
@@ -81,7 +80,7 @@ Para desarrollar, usa otro backend con `BLACKWIRE_BASE_URL`, no el de trabajo.
 - Los hallazgos guardan copias de los requests: borrar el historial no los afecta.
 - La importación omite lo que pasa del tope de requests por colección, y lo avisa.
 
-## Limitaciones del backend (afectan a las dos apps)
+## Limitaciones del backend
 
 - «Drop all» no avisa a los demás clientes.
 - Importar Burp ignora el proyecto de la URL y escribe en el activo.

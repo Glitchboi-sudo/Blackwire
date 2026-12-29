@@ -214,7 +214,7 @@ make cert
 **La app de escritorio no conecta:** asegúrate de que el backend esté arriba
 (`make start`) y responda en `http://localhost:5000`.
 
-**Un script o skill recibe `401` de la API:** desde la v2.5.1 la API de la app
+**Un script o skill recibe `401` de la API:** desde la v2.6.0 la API de la app
 instalada solo escucha en `127.0.0.1` y pide un token, que la app guarda junto a sus
 ajustes (en Linux, `~/.config/blackwire/api-token`):
 
@@ -237,7 +237,6 @@ Gracias por el apoyo de **[Lychi3](https://www.linkedin.com/in/carlos-polanco-ma
 - [mitmproxy](https://mitmproxy.org/) — Motor de proxy
 - [FastAPI](https://fastapi.tiangolo.com/) — Backend API
 - [egui](https://github.com/emilk/egui) — App de escritorio nativa
-- [PyInstaller](https://pyinstaller.org/) — Empaquetado de escritorio
 - [MCP](https://modelcontextprotocol.io/) — Servidor para agentes de IA
 - [SQLite](https://www.sqlite.org/) — Base de datos
 

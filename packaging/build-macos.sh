@@ -9,7 +9,7 @@ VERSION="${1:-3.0.0}"
 APP="dist/Blackwire.app"
 RES="${APP}/Contents/Resources"
 
-# Recursos que docker_runtime._resource_dir() resuelve en Contents/Resources/.
+# Recursos que desktop-rs/src/runtime.rs busca en Contents/Resources/.
 mkdir -p "${RES}"
 cp packaging/docker-compose.runtime.yml "${RES}/docker-compose.yml"
 cp dist-image/blackwire-image.tar.gz "${RES}/blackwire-image.tar.gz"

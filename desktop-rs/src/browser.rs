@@ -1,5 +1,5 @@
 //! Lanzar Chromium/Chrome pre-configurado contra el proxy de Blackwire y
-//! confiando en su CA (paridad con `browser.py` de PySide6).
+//! confiando en su CA (la de mitmproxy).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
