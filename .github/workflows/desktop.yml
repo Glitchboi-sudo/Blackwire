@@ -68,6 +68,14 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
 
+      # El Chromium de desarrollo del runner se cuelga al capturar la página: se prueba
+      # con Google Chrome, que también viene instalado.
+      - name: Usar Google Chrome en las pruebas
+        if: matrix.asset == 'linux'
+        run: |
+          sudo rm -f /usr/bin/chromium{,-browser} /usr/local/bin/chromium{,-browser}
+          ! command -v chromium && google-chrome --version
+
       - name: Pruebas
         shell: bash
         run: cargo test --locked --manifest-path desktop-rs/Cargo.toml
