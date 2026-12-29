@@ -59,7 +59,7 @@ Para desarrollar, usa otro backend con `BLACKWIRE_BASE_URL`, no el de trabajo.
 - La paleta no ordena por relevancia.
 - Probar a mano los instaladores en macOS y Windows (CI solo los construye).
 
-## Acceso a la API (v2.5.1)
+## Acceso a la API (v2.6.0)
 
 - `backend/services/guard.py` exige `X-Blackwire-Token` si el backend tiene
   `BLACKWIRE_TOKEN`; sin él (p. ej. `make start`) rechaza lo que venga de una web.

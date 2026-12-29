@@ -232,7 +232,7 @@ make cert
 **La app de escritorio no conecta:** asegúrate de que el backend esté arriba
 (`make start`) y responda en `http://localhost:5000`.
 
-**Un script o skill recibe `401` de la API:** desde la v2.5.1 la API de la app
+**Un script o skill recibe `401` de la API:** desde la v2.6.0 la API de la app
 instalada solo escucha en `127.0.0.1` y pide un token, que la app guarda junto a sus
 ajustes (en Linux, `~/.config/blackwire/api-token`):
 
