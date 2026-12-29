@@ -11,6 +11,7 @@ pub mod findings;
 pub mod history;
 pub mod intercept;
 pub mod intruder;
+pub mod issues;
 pub mod macros;
 pub mod match_replace;
 pub mod projects;
@@ -62,6 +63,7 @@ pub enum TabId {
     WebhookSite,
     Authz,
     Findings,
+    Issues,
     /// Sub-página de Proxy.
     WebSocket,
 }
@@ -90,6 +92,7 @@ impl TabId {
         TabId::WebhookSite,
         TabId::Authz,
         TabId::Findings,
+        TabId::Issues,
         TabId::WebSocket,
     ];
 
@@ -118,6 +121,7 @@ impl TabId {
             TabId::WebhookSite => "webhook_site",
             TabId::Authz => "authz",
             TabId::Findings => "findings",
+            TabId::Issues => "issues",
             TabId::WebSocket => "websocket",
         }
     }
@@ -150,6 +154,7 @@ impl TabId {
             TabId::WebhookSite => "Webhook.site",
             TabId::Authz => "Authorization",
             TabId::Findings => "Findings",
+            TabId::Issues => "Issues",
             TabId::WebSocket => "WebSocket",
         }
     }
@@ -182,6 +187,7 @@ pub struct Tabs {
     pub webhook_site: webhook_site::WebhookSiteTab,
     pub authz: authz::AuthzTab,
     pub findings: findings::FindingsTab,
+    pub issues: issues::IssuesTab,
 }
 
 impl Tabs {
@@ -206,6 +212,7 @@ impl Tabs {
             webhook_site: webhook_site::WebhookSiteTab::new(),
             authz: authz::AuthzTab::new(),
             findings: findings::FindingsTab::new(),
+            issues: issues::IssuesTab::new(),
         }
     }
 
@@ -230,12 +237,13 @@ impl Tabs {
             TabId::WebhookSite => &mut self.webhook_site,
             TabId::Authz => &mut self.authz,
             TabId::Findings => &mut self.findings,
+            TabId::Issues => &mut self.issues,
         }
     }
 
     /// Visita cada tab una sola vez (varios `TabId` comparten la misma).
     pub fn for_each(&mut self, mut f: impl FnMut(&mut dyn Tab)) {
-        let tabs: [&mut dyn Tab; 19] = [
+        let tabs: [&mut dyn Tab; 20] = [
             &mut self.projects,
             &mut self.wiki,
             &mut self.scope,
@@ -255,6 +263,7 @@ impl Tabs {
             &mut self.webhook_site,
             &mut self.authz,
             &mut self.findings,
+            &mut self.issues,
         ];
         for tab in tabs {
             f(tab);

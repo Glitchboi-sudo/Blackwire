@@ -525,6 +525,7 @@ impl AuthzTab {
                 let path = rawhttp::split_url(&row.url).1;
                 let path = path.split('?').next().unwrap_or_default();
                 ctx.send_action(TabAction::AddFinding {
+                    severity: "high".into(),
                     title: format!("Broken access control: {} {path}", row.method),
                     target: row.url.clone(),
                     evidence,

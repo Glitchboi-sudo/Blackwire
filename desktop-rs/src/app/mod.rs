@@ -607,6 +607,7 @@ impl BlackwireApp {
             "go_match_replace" => TabId::MatchReplace,
             "go_webhook_site" => TabId::WebhookSite,
             "go_authz" => TabId::Authz,
+            "go_issues" => TabId::Issues,
             "go_findings" => TabId::Findings,
             _ => return self.run_action(id, ctx),
         };

@@ -16,6 +16,7 @@ use crate::widgets::{Axis, BodyView, method_label, split, status_badge};
 
 use super::Tab;
 use super::collections::{Call, ListTable, Notice, Rx, confirm, show_notice, take, take_done};
+use super::extensions::actions::{self, Scope, Subject};
 use super::projects::data_revision;
 
 /// `(id del backend, etiqueta)`, de más a menos grave.
@@ -38,7 +39,7 @@ fn label(options: &[(&'static str, &'static str)], id: &str) -> &'static str {
     options.iter().find(|(k, _)| *k == id).map_or("?", |(_, label)| label)
 }
 
-fn severity_text(id: &str) -> RichText {
+pub(super) fn severity_text(id: &str) -> RichText {
     let theme = crate::theme::current();
     let color = match id {
         "critical" | "high" => theme.red,
@@ -666,10 +667,11 @@ impl FindingsTab {
         ui.horizontal(|ui| {
             let title = egui::TextEdit::singleline(&mut f.title)
                 .hint_text("Título")
-                .desired_width(ui.available_width() - 90.0);
+                .desired_width(ui.available_width() - 170.0);
             changed |= ui.add(title).changed();
             let ready = self.dirty && idle && !f.title.trim().is_empty();
             save = ui.add_enabled(ready, egui::Button::new("Guardar")).clicked();
+            actions::menu(ui, ctx, &[Scope::Finding], &Subject::Finding(f.id));
         });
         egui::ScrollArea::vertical().id_salt("finding").auto_shrink([false; 2]).show(
             ui,
@@ -955,11 +957,13 @@ impl Tab for FindingsTab {
     }
 
     fn on_action(&mut self, action: &TabAction) {
-        let TabAction::AddFinding { title, target, evidence } = action else { return };
+        let TabAction::AddFinding { title, severity, target, evidence } = action else {
+            return;
+        };
         self.dialog = Dialog::Draft(Draft {
             into: None,
             title: title.clone(),
-            severity: "medium".into(),
+            severity: severity.clone(),
             target: target.clone(),
             evidence: evidence.clone(),
         });
@@ -1086,6 +1090,7 @@ mod tests {
         }
         tab.on_action(&TabAction::AddFinding {
             title: String::new(),
+            severity: "low".into(),
             target: String::new(),
             evidence: vec![json!({"request_id": 1}), json!({"method": "GET", "url": "u"})],
         });

@@ -221,7 +221,7 @@ impl SiteMap {
                         event = Some(Event::Select(r.id));
                     }
                     resp.context_menu(|ui| {
-                        if let Some(a) = row_menu(ui, r) {
+                        if let Some(a) = row_menu(ui, ctx, r) {
                             event = Some(Event::Action(r.id, a));
                         }
                     });

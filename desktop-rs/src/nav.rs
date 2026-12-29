@@ -30,6 +30,7 @@ pub const SECTIONS: &[NavSection] = &[
             TabId::Intruder,
             TabId::Collections,
             TabId::Authz,
+            TabId::Issues,
             TabId::Findings,
         ],
     },

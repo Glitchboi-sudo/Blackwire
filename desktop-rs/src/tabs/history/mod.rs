@@ -25,7 +25,7 @@ use crate::settings::Layout;
 use crate::widgets::{Axis, BodyView, Kind, method_label, split, status_badge};
 
 use super::Tab;
-use super::extensions::actions;
+use super::extensions::actions::{self, Scope, Subject};
 use super::findings::history_evidence;
 use super::projects::data_revision;
 
@@ -99,8 +99,6 @@ pub enum RowAction {
     Annotate,
     Finding,
     Authz,
-    /// Posición en `actions::available()`.
-    Addon(usize),
     Delete,
 }
 
@@ -123,13 +121,18 @@ fn add_finding<'a>(ctx: &AppCtx, rows: impl IntoIterator<Item = &'a RequestSumma
     let evidence: Vec<_> = rows.into_iter().map(history_evidence).collect();
     ctx.send_action(TabAction::AddFinding {
         title: String::new(),
+        severity: "medium".into(),
         target: evidence.first().and_then(|e| e["url"].as_str()).unwrap_or_default().into(),
         evidence,
     });
 }
 
 /// Menú contextual de una fila del historial o del Site Map.
-fn row_menu(ui: &mut egui::Ui, row: &RequestSummary) -> Option<RowAction> {
+fn row_menu(
+    ui: &mut egui::Ui,
+    ctx: &AppCtx,
+    row: &RequestSummary,
+) -> Option<RowAction> {
     let mut picked = None;
     let save = if row.saved { "★ Quitar de guardados" } else { "☆ Guardar" };
     let tail = [
@@ -148,17 +151,8 @@ fn row_menu(ui: &mut egui::Ui, row: &RequestSummary) -> Option<RowAction> {
             ui.close();
         }
     }
-    let addons = actions::available();
-    if !addons.is_empty() {
-        ui.separator();
-        for (i, action) in addons.iter().enumerate() {
-            let hint = format!("Addon: {}", action.title);
-            if ui.button(&action.label).on_hover_text(hint).clicked() {
-                picked = Some(RowAction::Addon(i));
-                ui.close();
-            }
-        }
-    }
+    let subject = Subject::Requests(vec![row.id]);
+    actions::menu(ui, ctx, &[Scope::Request, Scope::Requests], &subject);
     picked
 }
 
@@ -543,11 +537,6 @@ impl HistoryTab {
                 }
             }
             RowAction::Authz => ctx.send_action(TabAction::TestAuthorization(id)),
-            RowAction::Addon(i) => {
-                if let Some(action) = actions::available().into_iter().nth(i) {
-                    ctx.send_action(TabAction::RunAddon { action, request: id });
-                }
-            }
             RowAction::ToggleSave => self.change(ctx, move |api| {
                 Box::pin(async move {
                     api.put(&format!("/api/requests/{id}/save"), &json!({})).await
@@ -740,6 +729,8 @@ impl HistoryTab {
         if ui.button("Crear hallazgo…").on_hover_text(hint).clicked() {
             add_finding(ctx, self.marked.values());
         }
+        let ids = self.marked.keys().copied().collect();
+        actions::menu(ui, ctx, &[Scope::Requests], &Subject::Requests(ids));
         if ui.button("Desmarcar").clicked() {
             self.marked.clear();
         }
@@ -1090,7 +1081,7 @@ impl HistoryTab {
                         clicked = Some(r.id);
                     }
                     resp.context_menu(|ui| {
-                        if let Some(a) = row_menu(ui, r) {
+                        if let Some(a) = row_menu(ui, ctx, r) {
                             action = Some((r.id, a));
                         }
                     });

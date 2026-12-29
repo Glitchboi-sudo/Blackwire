@@ -258,7 +258,8 @@ fn abilities(hooks: &[String]) -> String {
         ("on_request", "actúa en los requests"),
         ("on_response", "actúa en las respuestas"),
         ("on_websocket_message", "actúa en WebSocket"),
-        ("on_action", "añade acciones al historial"),
+        ("on_send", "actúa en Repeater, Intruder y Collections"),
+        ("on_action", "añade acciones"),
     ];
     let has = known.iter().filter(|(hook, _)| hooks.iter().any(|h| h == hook));
     has.map(|(_, text)| *text).collect::<Vec<_>>().join(" · ")

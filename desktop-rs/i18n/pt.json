@@ -190,6 +190,8 @@
   "On forward, also pause the response so it can be edited": "Ao encaminhar, pausa também a resposta para edição",
   "The first line must be: METHOD URL (absolute)": "A primeira linha deve ser: MÉTODO URL (absoluta)",
   "Go to Authorization": "Ir para Autorização",
+  "Go to Issues": "Ir para Avisos",
+  "Issues": "Avisos",
   "Go to Findings": "Ir para Achados",
   "Authorization": "Autorização",
   "Findings": "Achados"

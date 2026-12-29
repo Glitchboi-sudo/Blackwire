@@ -7,7 +7,7 @@ use crate::i18n::{LANGUAGES, menu, t, tf};
 use crate::tabs::TabId;
 use crate::theme::{DENSITIES, THEMES};
 
-const NAVIGATE: [&str; 20] = [
+const NAVIGATE: [&str; 21] = [
     "go_projects",
     "go_scope",
     "go_bypass",
@@ -19,6 +19,7 @@ const NAVIGATE: [&str; 20] = [
     "go_repeater",
     "go_intruder",
     "go_authz",
+    "go_issues",
     "go_findings",
     "go_sensitive",
     "go_assets",

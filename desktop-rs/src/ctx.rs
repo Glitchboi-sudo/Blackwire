@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::bridge::UiTx;
 use crate::models::{ProxyStatus, SendRawResponse};
 use crate::tabs::TabId;
+use crate::tabs::extensions::actions::{AddonAction, Subject};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProjectCommand {
@@ -64,11 +65,11 @@ pub enum TabAction {
     Project(ProjectCommand),
     /// Evidencia para un hallazgo nuevo o existente: `{"request_id": n}` del
     /// historial, o el intercambio completo.
-    AddFinding { title: String, target: String, evidence: Vec<Value> },
+    AddFinding { title: String, severity: String, target: String, evidence: Vec<Value> },
     /// Repite un request del historial con las demás identidades.
     TestAuthorization(i64),
-    /// Ejecuta la acción de un addon sobre un request del historial.
-    RunAddon { action: crate::tabs::extensions::actions::AddonAction, request: i64 },
+    /// Ejecuta la acción de un addon.
+    RunAddon { action: AddonAction, subject: Subject },
     /// Deja una request lista para "Añadir request actual" en Collections.
     AddToCollection {
         method: String,
@@ -99,6 +100,7 @@ impl TabAction {
         };
         Self::AddFinding {
             title: String::new(),
+            severity: "medium".into(),
             target: url.to_string(),
             evidence: vec![evidence],
         }

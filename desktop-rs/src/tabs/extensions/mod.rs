@@ -8,6 +8,7 @@
 pub mod actions;
 mod catalog;
 mod debug;
+mod program;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
@@ -22,7 +23,7 @@ use crate::widgets;
 
 use super::Tab;
 use super::collections::{Notice, confirm, show_notice, take};
-use actions::{AddonAction, Runs};
+use actions::{Runs, Scope, Subject, declared};
 use catalog::Catalog;
 use debug::Debug;
 
@@ -270,19 +271,6 @@ impl Extension {
             self.set(&key, value);
         }
     }
-
-    fn actions(&self) -> impl Iterator<Item = AddonAction> + '_ {
-        let list = self.meta.actions.iter().filter(|_| self.meta.enabled);
-        list.filter_map(|a| {
-            let id = a["id"].as_str()?;
-            Some(AddonAction {
-                addon: self.meta.name.clone(),
-                title: self.title().into(),
-                id: id.into(),
-                label: a["label"].as_str().unwrap_or(id).into(),
-            })
-        })
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -371,6 +359,7 @@ impl ExtensionsTab {
         // Aunque no se abra esta página: el historial muestra las acciones.
         if self.project.is_some() {
             self.load(ctx);
+            self.runs.recover(ctx);
         }
     }
 
@@ -480,6 +469,7 @@ impl ExtensionsTab {
                             click = Some((i, action));
                         }
                         ext.body_ui(ui);
+                        project_actions(ui, ctx, ext, &self.runs);
                         if let Some(debug) = &mut ext.debug {
                             ui.separator();
                             debug.ui(ui, ctx);
@@ -550,6 +540,26 @@ impl ExtensionsTab {
     }
 }
 
+/// Botones de las acciones que no necesitan elegir nada.
+fn project_actions(ui: &mut egui::Ui, ctx: &AppCtx, ext: &Extension, runs: &Runs) {
+    let mut list = declared(&ext.meta);
+    list.retain(|a| a.scope == Scope::Project);
+    if list.is_empty() {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        for action in list {
+            // Lo que se está escribiendo aún no ha llegado al backend.
+            let saved = ext.dirty.is_empty() && ext.saving.is_none();
+            let can = ext.meta.enabled && saved && !runs.busy(&action);
+            let button = ui.add_enabled(can, egui::Button::new(&action.label));
+            if button.on_disabled_hover_text("Actívalo, o espera a que termine").clicked() {
+                actions::run(ctx, action, Subject::Project);
+            }
+        }
+    });
+}
+
 fn new_dialog(ctx: &egui::Context, name: &mut String) -> Option<bool> {
     let mut answer = None;
     let modal = egui::Modal::new(egui::Id::new("addon_new")).show(ctx, |ui| {
@@ -602,12 +612,13 @@ impl Tab for ExtensionsTab {
                 ext.poll(ctx, project);
             }
         }
-        actions::publish(self.list.iter().flat_map(Extension::actions).collect());
+        let active = self.list.iter().filter(|e| e.meta.enabled);
+        actions::publish(active.flat_map(|e| declared(&e.meta)).collect());
     }
 
     fn on_action(&mut self, action: &TabAction) {
-        if let TabAction::RunAddon { action, request } = action {
-            self.runs.queue(action.clone(), *request);
+        if let TabAction::RunAddon { action, subject } = action {
+            self.runs.queue(action.clone(), subject.clone());
         }
     }
 
@@ -707,21 +718,6 @@ mod tests {
         {
             assert!(text.contains(expected), "{expected}:\n{text}");
         }
-    }
-
-    #[test]
-    fn only_active_addons_add_actions() {
-        let meta = |enabled| ExtensionMeta {
-            name: "a".into(),
-            title: "A".into(),
-            enabled,
-            actions: vec![json!({"id": "x", "label": "Hacer"}), json!({"label": "sin id"})],
-            ..Default::default()
-        };
-        assert_eq!(Extension::new(meta(false)).actions().count(), 0);
-        let on = Extension::new(meta(true));
-        let labels: Vec<_> = on.actions().map(|a| (a.title, a.label)).collect();
-        assert_eq!(labels, [("A".to_string(), "Hacer".to_string())]);
     }
 
     /// Regresión: alternar la extensión devolvía el token y la clave antiguos.
