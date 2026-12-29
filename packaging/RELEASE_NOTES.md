@@ -10,6 +10,12 @@ un clic desde un catálogo aparte:
   `on_request(flow, cfg)`. *Nuevo…* crea un ejemplo listo para publicar.
 - **Se integran en la interfaz**: formularios con tablas y campos condicionales, y acciones
   en el clic derecho del historial, que muestran un texto o abren el Repeater.
+- **Actúan en todo lo que envías**: también en Repeater, Intruder, Collections y Macros.
+- **Issues**: página nueva con los avisos de los addons, sin repetir. Pasan a hallazgo con un
+  clic.
+- **Tareas largas**: con progreso, registro y botón para detenerlas.
+- **Programas de tu equipo**: un addon puede proponer sqlmap, nuclei u otro. Siempre ves el
+  comando y lo aceptas antes.
 - **Recarga en caliente**: los cambios se aplican al guardar, sin reiniciar el proxy.
 - **Depurar**: registro, errores con su línea, tiempos y prueba con un request del historial
   sin enviar nada.

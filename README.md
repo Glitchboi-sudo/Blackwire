@@ -103,8 +103,8 @@ Actívalo y listo: **los cambios se aplican al guardar**, sin reiniciar el proxy
 muestra sus errores, lo que escribe con `print()` y cuánto tarda, y lo prueba con un request
 del historial sin enviar nada.
 
-- **Alcance**: solo el tráfico del proxy. No pasan por los addons los envíos de Repeater,
-  Intruder y demás herramientas, ni los GET a archivos estáticos.
+- **Alcance**: `on_request` y `on_response` ven el proxy, sin los GET a archivos estáticos.
+  `on_send` ve lo que envían Repeater, Intruder, Collections y Macros.
 - **No bloquees** (`time.sleep`, peticiones de red): detienes todo el proxy. Usa `async def`.
 - **Es código con acceso a todo tu tráfico**: instala solo addons que hayas leído. El
   catálogo garantiza que recibes lo que se publicó, no que sea de fiar.
@@ -132,6 +132,7 @@ acciones en la [wiki](https://github.com/Glitchboi-sudo/Blackwire/wiki/07-Sistem
 
 ### Herramientas
 - **Authorization** - Repite requests como otros usuarios y sin sesión para hallar IDOR/BOLA
+- **Issues** - Avisos de los addons, sin repetir, que pasan a hallazgo con un clic
 - **Findings** - Hallazgos con severidad y evidencia, exportables a Markdown y JSON
 - **Cipher** - 100+ operaciones encadenables (Base64, hashing, crypto, etc.)
 - **Collections** - Workflows con variables JSONPath; importa OpenAPI, Postman y GraphQL

@@ -97,6 +97,13 @@ class RunningTests(AddonCase):
         shutil.rmtree(folder)
         self.assertNotIn("X", await self.request("a"))
 
+    async def test_addons_run_in_their_order(self) -> None:
+        code = "ORDER = %d\ndef on_request(flow, cfg):\n    h = flow.request.headers\n" \
+               "    h['X'] = h.get('X', '') + '%s'\n"
+        for name, order in (("a", 90), ("b", 50), ("c", 10)):
+            self.add(name, code % (order, name))
+        self.assertEqual((await self.request("a", "b", "c"))["X"], "cba")
+
     async def test_one_failure_does_not_stop_the_others(self) -> None:
         self.add("bad", "def on_request(flow, cfg):\n    raise ValueError('boom')\n")
         self.add("broken", "def on_request(:\n")
@@ -118,6 +125,10 @@ class RunningTests(AddonCase):
             '        flow.request.headers["X"] = cfg["v"]\n'
             'def register():\n    return E()\n')
         self.assertEqual((await self.request("old"))["X"], "d")
+
+    async def test_register_may_be_a_function_of_the_addon(self) -> None:
+        self.add("a", "def register(url):\n    pass\n" + HEADER % 1)
+        self.assertEqual((await self.request("a"))["X"], "1")
 
     async def test_copies_of_the_former_built_ins_are_ignored(self) -> None:
         code = "def on_request(flow, cfg): pass\n"

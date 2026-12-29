@@ -239,6 +239,10 @@ Un hallazgo puede **encadenar varios requests en orden**, por ejemplo login → 
 
 **Exportar** genera Markdown o JSON. *Ocultar credenciales* tacha cookies, tokens y contraseñas reconocibles, pero no datos personales: revisa el archivo antes de compartirlo.
 
+## Issues
+
+Avisos que encuentran los addons, sin repetirse. Con **Crear hallazgo…** pasan a Findings con su request; **Descartar** los oculta, y no vuelven aunque el addon los encuentre otra vez.
+
 ## HTTP history y Site Map
 
 - **HTTP history**: tabla cronológica de todas las requests, filtrable con HTTPQL. El menú contextual (clic derecho) permite enviarla al Repeater, Intruder, Collections, Decoder o Comparer, copiar la URL o el comando cURL, descargarla para SQLMap, abrirla en el navegador, guardarla y eliminarla.
@@ -418,11 +422,16 @@ Define solo las que necesites, normales o `async def`. `flow` es un `mitmproxy.h
 | `on_request(flow, cfg)` | Antes de Intercept y de enviar el request |
 | `on_response(flow, cfg)` | Al recibir la respuesta |
 | `on_websocket_message(flow, cfg)` | Con cada mensaje WebSocket |
-| `on_action(action, request, cfg)` | Al elegir una de sus acciones en el historial |
+| `on_send(request, cfg)` | Antes de cada envío de Repeater, Intruder, Collections y Macros |
+| `on_action(action, request, cfg)` | Al elegir una de sus acciones |
 
-## Acciones en el historial
+`on_send` recibe `method`, `url`, `headers`, `body` y `source`, o `raw` y `url` en modo crudo. Cambia ese diccionario o devuelve otro. Si lanza un error, no se envía nada y se muestra el motivo.
 
-Aparecen al hacer clic derecho en un request, si el addon está activo.
+`ORDER = 50` decide el turno entre addons: menor va antes.
+
+## Acciones
+
+Aparecen en el menú **Addons** si el addon está activo.
 
 ```python
 ACTIONS = [{"id": "resumen", "label": "Resumir request"}]
@@ -433,6 +442,32 @@ def on_action(action, request, cfg):
 ```
 
 `request` lleva `id`, `method`, `url`, `headers`, `body`, `response_status`, `response_headers` y `response_body`. Devuelve un texto, que se muestra en una ventana, o `{"request": {...}}` para abrirlo en el Repeater. Tiene 20 segundos y corre en un proceso aparte.
+
+`scope` dice sobre qué actúa, y así dónde aparece:
+
+| `scope` | Recibe | Aparece en |
+|---|---|---|
+| `request` | Un request | Clic derecho en el historial |
+| `requests` | Una lista | Requests marcados del historial |
+| `finding` | Un hallazgo con su evidencia | Findings |
+| `project` | `None` | Botones en la tarjeta del addon |
+
+Con `"long": True` no hay límite de tiempo: se ve el progreso y se puede detener. Con `"each": "campo"` la acción se repite por cada fila de un campo `list`.
+
+## Hablar con Blackwire
+
+Si `on_action` es `async def` y acepta un cuarto argumento, `bw`, puede usar:
+
+| Llamada | Qué hace |
+|---|---|
+| `await bw.send(request)` | Envía dentro del scope y devuelve la respuesta |
+| `async for r in bw.history(after=0, search="")` | Recorre el historial |
+| `await bw.issue(title, severity, detail, url, request_id, key=...)` | Avisa en **Issues**. La misma `key` no se repite |
+| `await bw.get(nombre)` y `bw.set(nombre, valor)` | Guarda datos en el proyecto |
+| `bw.log(...)` y `bw.progress(hechos, total, texto)` | Informa de cómo va |
+| `await bw.allowed(url)` y `bw.save(intercambio)` | Para quien envía con sus propios sockets |
+
+Devolver `{"run": {"command": [...], "files": {...}}}` pide ejecutar un programa en tu equipo. Blackwire muestra el comando y no lo ejecuta hasta que lo aceptas. `{dir}` es una carpeta temporal con `files`, y `{proxy}`, el proxy de la app.
 
 ## Opciones
 
@@ -458,7 +493,7 @@ flow.response.status_code / headers / content / text
 
 ## Ten en cuenta
 
-- Solo ven el tráfico del proxy: ni Repeater, Intruder y demás herramientas, ni los GET a archivos estáticos.
+- Las funciones del proxy no ven los GET a archivos estáticos, ni lo que envían las herramientas: para eso está `on_send`.
 - No bloquees (`time.sleep`, peticiones de red): detienes todo el proxy. Con `async def` puedes esperar.
 - La app instalada solo trae la biblioteca estándar, mitmproxy y las dependencias del backend.
 - Es código con acceso a todo tu tráfico: instala solo addons que hayas leído.

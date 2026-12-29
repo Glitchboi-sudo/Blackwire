@@ -535,8 +535,8 @@ impl ExtensionsTab {
     }
 
     /// Ventanas que se ven desde cualquier página.
-    pub fn overlay(&mut self, egui_ctx: &egui::Context, ctx: &AppCtx) {
-        self.runs.overlay(egui_ctx, ctx);
+    pub fn overlay(&mut self, egui_ctx: &egui::Context, ctx: &AppCtx, proxy: &str) {
+        self.runs.overlay(egui_ctx, ctx, proxy);
     }
 }
 

@@ -107,18 +107,23 @@ pub fn menu(ui: &mut egui::Ui, ctx: &AppCtx, scopes: &[Scope], subject: &Subject
         return;
     }
     ui.menu_button("Addons", |ui| {
-        let mut last = "";
-        for action in &list {
-            if action.title != last {
-                if !last.is_empty() {
-                    ui.separator();
-                }
-                ui.label(egui::RichText::new(&action.title).small().weak());
-                last = &action.title;
-            }
-            if ui.button(&action.label).clicked() {
+        let pick = |ui: &mut egui::Ui, action: &AddonAction| {
+            let button = ui.button(&action.label);
+            if button.on_hover_text(&action.title).clicked() {
                 run(ctx, action.clone(), subject.clone());
                 ui.close();
+            }
+        };
+        // Varias acciones de un addon van en su submenú: así cabe en la pantalla.
+        for group in list.chunk_by(|a, b| a.addon == b.addon) {
+            match group {
+                [action] => pick(ui, action),
+                [first, ..] => {
+                    ui.menu_button(&first.title, |ui| {
+                        group.iter().for_each(|action| pick(ui, action));
+                    });
+                }
+                [] => {}
             }
         }
     });
@@ -336,16 +341,18 @@ impl Runs {
     }
 
     /// Ventanas que se ven desde cualquier página.
-    pub fn overlay(&mut self, egui_ctx: &egui::Context, ctx: &AppCtx) {
+    pub fn overlay(&mut self, egui_ctx: &egui::Context, ctx: &AppCtx, proxy: &str) {
         self.outputs.retain_mut(|output| output.window(egui_ctx, ctx));
-        self.plan_window(egui_ctx);
+        self.plan_window(egui_ctx, ctx, proxy);
         self.programs.retain_mut(|(program, ..)| program.window(egui_ctx, ctx));
         self.jobs_window(egui_ctx, ctx);
     }
 
-    fn plan_window(&mut self, egui_ctx: &egui::Context) {
-        let Some((plan, ..)) = &self.plan else { return };
-        let Some(accepted) = plan.confirm(egui_ctx) else { return };
+    fn plan_window(&mut self, egui_ctx: &egui::Context, ctx: &AppCtx, proxy: &str) {
+        let Some((plan, ..)) = &mut self.plan else { return };
+        plan.set_proxy(proxy);
+        let running = ctx.proxy.as_ref().is_some_and(|p| p.running);
+        let Some(accepted) = plan.confirm(egui_ctx, running) else { return };
         let Some((plan, action, subject)) = self.plan.take() else { return };
         if accepted {
             self.next += 1;

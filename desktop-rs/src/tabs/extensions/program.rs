@@ -18,11 +18,13 @@ const MAX_OUTPUT: usize = 5 * 1024 * 1024;
 
 pub struct Plan {
     title: String,
-    /// `{dir}` es la carpeta temporal donde se escriben `files`.
+    /// `{dir}` es la carpeta temporal donde se escriben `files`, y `{proxy}`, el proxy
+    /// de esta app: con otra dirección, el tráfico podría acabar en otro Blackwire.
     command: Vec<String>,
     files: Vec<(String, String)>,
     /// Devolver la salida al addon cuando termine.
     import: bool,
+    uses_proxy: bool,
 }
 
 /// Un argumento como se escribiría en una terminal: solo para enseñarlo.
@@ -53,6 +55,14 @@ impl Plan {
                 .map(|(name, body)| (name.clone(), text(body)))
                 .collect(),
             import: run["then"].as_str().is_some_and(|t| !t.is_empty()),
+            uses_proxy: false,
+        }
+    }
+
+    pub fn set_proxy(&mut self, proxy: &str) {
+        for arg in self.command.iter_mut().filter(|a| a.contains("{proxy}")) {
+            *arg = arg.replace("{proxy}", proxy);
+            self.uses_proxy = true;
         }
     }
 
@@ -61,7 +71,7 @@ impl Plan {
     }
 
     /// Pregunta si se ejecuta; `None` mientras no se responda.
-    pub fn confirm(&self, ctx: &egui::Context) -> Option<bool> {
+    pub fn confirm(&self, ctx: &egui::Context, proxy_running: bool) -> Option<bool> {
         let mut answer = None;
         let modal = egui::Modal::new(egui::Id::new("addon_program")).show(ctx, |ui| {
             ui.set_width(620.0);
@@ -76,6 +86,10 @@ impl Plan {
             ui.add_space(6.0);
             for (name, body) in &self.files {
                 ui.weak(format!("Con el archivo {name} ({} bytes)", body.len()));
+            }
+            if self.uses_proxy && !proxy_running {
+                let orange = crate::theme::current().orange;
+                ui.colored_label(orange, "El proxy está detenido: no podrá conectarse.");
             }
             ui.weak("Se ejecuta con tu usuario. Revisa el comando antes de aceptar.");
             ui.horizontal(|ui| {
@@ -314,6 +328,15 @@ mod tests {
         assert!(ok);
         assert!(output.starts_with("$(id)|a b; ls|/"), "{output}");
         assert!(program.text.starts_with("$ printf '%s|' '$(id)' 'a b; ls' {dir}"));
+    }
+
+    #[test]
+    fn the_proxy_is_the_one_of_this_app() {
+        let run = json!({"command": ["tool", "--proxy={proxy}"]});
+        let mut plan = Plan::parse(String::new(), &run);
+        plan.set_proxy("http://10.0.0.4:8081");
+        assert_eq!(plan.line(), "tool --proxy=http://10.0.0.4:8081");
+        assert!(plan.uses_proxy);
     }
 
     #[test]

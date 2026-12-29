@@ -79,11 +79,11 @@ class AddonHost:
 
     def enabled(self, hook: str, full: dict):
         """(objeto, configuración) de los activos que tienen ese hook."""
-        for _, group in list(self._loaded.values()):
-            for ext in group:
-                config = self._config(ext, full)
-                if config["enabled"] and getattr(ext, hook, None):
-                    yield ext, config
+        everyone = [ext for _, group in self._loaded.values() for ext in group]
+        for ext in sorted(everyone, key=lambda e: e._blackwire_meta["order"]):
+            config = self._config(ext, full)
+            if config["enabled"] and getattr(ext, hook, None):
+                yield ext, config
 
     async def refresh(self, full: dict, force: bool = False) -> None:
         """Carga lo nuevo, recarga lo que cambió en disco y olvida lo borrado."""

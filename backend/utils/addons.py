@@ -3,6 +3,7 @@
 Un addon es una carpeta con `addon.json` y `main.py`:
 
     FIELDS = [...]                       # formulario (opcional)
+    ORDER = 50                           # menor = antes que los demás addons
     ACTIONS = [{"id", "label"}]          # menú del historial (opcional)
     def on_request(flow, cfg): ...       # todos los hooks son opcionales, y pueden
     def on_response(flow, cfg): ...      # ser `async def`
@@ -134,7 +135,7 @@ def metadata(source: Source, module: Any = None) -> dict:
     meta: dict = {
         "name": source.id, "title": source.id.replace("_", " ").title(),
         "description": "", "version": "", "author": "", "ui_schema": None,
-        "default_config": {}, "actions": [],
+        "default_config": {}, "actions": [], "order": 50,
     }
     declared = dict(getattr(module, "EXTENSION_META", None) or {})
     meta.update({k: v for k, v in declared.items() if k in meta})
@@ -147,6 +148,9 @@ def metadata(source: Source, module: Any = None) -> dict:
     fields = getattr(module, "FIELDS", None)
     if fields is not None:
         meta["ui_schema"] = {"fields": fields}
+    order = getattr(module, "ORDER", None)
+    if isinstance(order, int):
+        meta["order"] = order
     actions = getattr(module, "ACTIONS", None)
     if actions is not None:
         meta["actions"] = actions
@@ -178,7 +182,9 @@ class _Functions:
 
 def instances(source: Source, module, meta: dict) -> list:
     """Objetos cuyos hooks llama el proxy, cada uno con su `name` y sus metadatos."""
-    if hasattr(module, "register"):
+    register = getattr(module, "register", None)
+    # Con argumentos es una función propia del addon que se llama igual.
+    if callable(register) and not wants_bw(register, 0):
         made = module.register()
         made = made if isinstance(made, list) else [made]
     elif hasattr(module, "Extension"):

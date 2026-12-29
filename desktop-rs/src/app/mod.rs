@@ -724,7 +724,9 @@ impl BlackwireApp {
             }
             id => self.tabs.get(id).ui(ui, &ctx),
         }
-        self.tabs.extensions.overlay(ui.ctx(), &ctx);
+        let c = &self.proxy.config;
+        let proxy = crate::browser::proxy_url(&c.listen_host, c.port);
+        self.tabs.extensions.overlay(ui.ctx(), &ctx, &proxy);
     }
 
     fn backend_page(&mut self, ui: &mut egui::Ui) {

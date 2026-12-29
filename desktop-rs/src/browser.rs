@@ -90,6 +90,11 @@ fn proxy_host(listen: &str, base_url: &str) -> (String, bool) {
     (host.to_string(), local)
 }
 
+/// URL del proxy de este backend, para programas de este equipo.
+pub fn proxy_url(listen: &str, port: u16) -> String {
+    format!("http://{}:{port}", proxy_host(listen, crate::api::base_url()).0)
+}
+
 /// Con el mismo perfil, Chromium reutiliza la ventana abierta y también su proxy: cada
 /// backend remoto lleva el suyo.
 fn profile_name(host: &str, port: &str, local: bool) -> String {
